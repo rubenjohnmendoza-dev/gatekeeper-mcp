@@ -15,12 +15,14 @@ import {
   registerClient,
   tokenRequest,
   type Tokens,
+  withAddress,
+  enterCode,
 } from "../browser";
 import type { AuthServerBinding } from "../../../src/workers/shared/contract";
 
 const worker = (exports as unknown as { default: AuthServerBinding & Fetcher }).default;
 const { OAUTH_KV } = env as unknown as { OAUTH_KV: KVNamespace };
-const send = (request: Request) => worker.fetch(request);
+const send = (request: Request) => worker.fetch(withAddress(request));
 const errorIn = (response: Response) => new URL(locationOf(response)).searchParams.get("error");
 
 afterEach(() => {
@@ -61,7 +63,9 @@ describe("OAuth flow with the demo identity provider", () => {
   });
 
   it("offers exactly three demo users, one for each role", async () => {
-    const html = await (await send(new Request(`${ISSUER}/signin`))).text();
+    const browser = new Browser(send);
+    await enterCode(browser, `${ISSUER}/signin`);
+    const html = await (await browser.get(`${ISSUER}/signin`)).text();
     const users = [...html.matchAll(/name="user" value="([^"]+)"/g)].map((match) => match[1]);
     expect(users).toEqual(["demo-viewer", "demo-operator", "demo-approver"]);
   });
@@ -263,7 +267,20 @@ describe("forged and stale forms", () => {
     expect(locationOf(await browser.get(url))).toContain("/signin?");
     vi.useRealTimers();
 
+    // The same again with the access code entered later, so that only the session is too old.
+    const start = Date.now();
+    const late = new Browser(send);
+    await openConsent(late, url, "demo-viewer");
+    vi.useFakeTimers({ toFake: ["Date"], now: start + 30 * 60 * 1000 });
+    await enterCode(late, `${ISSUER}/signin`);
+    expect((await late.get(url)).status).toBe(200);
+    vi.setSystemTime(start + 61 * 60 * 1000);
+    expect(locationOf(await late.get(url))).toContain("/signin?");
+    expect(await (await late.get(`${ISSUER}/signin`)).text()).toContain("demo-viewer");
+    vi.useRealTimers();
+
     const forged = new Browser(send);
+    await enterCode(forged, `${ISSUER}/signin`);
     forged.setCookie(ISSUER, "__Host-gatekeeper-session", "demo-approver");
     expect(locationOf(await forged.get(url))).toContain("/signin?");
   });

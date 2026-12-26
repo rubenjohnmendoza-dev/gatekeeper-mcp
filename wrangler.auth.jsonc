@@ -12,17 +12,34 @@
     "ISSUER": "http://localhost:8788",
     "MCP_SERVER_URL": "http://localhost:8787/mcp"
   },
+  // CODE_ATTEMPTS is a strict limit. AUTH_LIMIT is approximate, for one address and route.
+  "durable_objects": {
+    "bindings": [{ "name": "CODE_ATTEMPTS", "class_name": "AttemptCounter" }]
+  },
+  "exports": { "AttemptCounter": { "type": "durable-object", "storage": "sqlite" } },
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "730102", "simple": { "limit": 60, "period": 60 } }
+  ],
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "env": {
     "production": {
       "name": "gatekeeper-auth",
-      // Offline: no public address. Set to true and deploy to bring it back.
-      "workers_dev": false,
+      // The public address. Set to false and deploy to take it offline.
+      "workers_dev": true,
       "preview_urls": false,
       "vars": {
         "ISSUER": "https://gatekeeper-auth.rubenmendoza.workers.dev",
         "MCP_SERVER_URL": "https://gatekeeper-mcp.rubenmendoza.workers.dev/mcp"
       },
+      // Deploying fails without it. Set it with: npm run access-code:production
+      "secrets": { "required": ["DEMO_ACCESS_CODE"] },
+      "durable_objects": {
+        "bindings": [{ "name": "CODE_ATTEMPTS", "class_name": "AttemptCounter" }]
+      },
+      "exports": { "AttemptCounter": { "type": "durable-object", "storage": "sqlite" } },
+      "ratelimits": [
+        { "name": "AUTH_LIMIT", "namespace_id": "730102", "simple": { "limit": 60, "period": 60 } }
+      ],
       "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "f2a08bc23d504f0ab499f8a7354a1aed" }]
     }
   }

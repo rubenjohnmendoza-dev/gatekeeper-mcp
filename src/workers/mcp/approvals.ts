@@ -124,6 +124,8 @@ async function finishSignIn(request: Request, env: McpEnv): Promise<Response> {
   // Over the Service Binding, so the code and the token never leave Cloudflare's network.
   const response = await env.AUTH_SERVER.fetch(`${env.ISSUER}/oauth/token`, {
     method: "POST",
+    // Passed on so that the authorization server limits the visitor, not this Worker.
+    headers: { "CF-Connecting-IP": request.headers.get("CF-Connecting-IP") ?? "unknown" },
     body: new URLSearchParams({
       grant_type: "authorization_code",
       code,

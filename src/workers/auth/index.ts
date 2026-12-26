@@ -12,7 +12,10 @@ import { CONFIRM_SCOPE, SCOPES } from "../../domain/types";
 import { approvalUrls, type AuthProps, type AuthServerBinding } from "../shared/contract";
 import { escapeHtml, htmlPage, messagePage } from "../shared/html";
 import { isSameOriginPost, redirect } from "../shared/http";
-import { DemoIdp, type User } from "./demo-idp";
+import { clientKey, refuseIfTooMany, tooManyRequests } from "../shared/rate-limit";
+import { AccessGate } from "./access-gate";
+import type { AttemptCounter } from "./attempt-counter";
+import { ACCESS_PATH, DemoIdp, type User } from "./demo-idp";
 
 export interface AuthEnv {
   OAUTH_KV: KVNamespace;
@@ -20,7 +23,20 @@ export interface AuthEnv {
   ISSUER: string;
   /** The MCP endpoint's exact URL. Tokens are bound to it. */
   MCP_SERVER_URL: string;
+  /** A secret. The demo is closed without it. */
+  DEMO_ACCESS_CODE?: string;
+  /** Strict, for guesses at the access code. */
+  CODE_ATTEMPTS: DurableObjectNamespace<AttemptCounter>;
+  /** Approximate, for floods. Each route is counted separately. */
+  AUTH_LIMIT: RateLimit;
 }
+
+/** What is encrypted into a grant: the caller's identity, and the access code it was made under. */
+interface GrantProps extends AuthProps {
+  readonly grantMark: string;
+}
+
+const LIMITED_ROUTES = [ACCESS_PATH, "/authorize", "/signin", "/oauth/token", "/oauth/register"];
 
 const { ISSUER, MCP_SERVER_URL } = env as unknown as AuthEnv;
 const APPROVALS = approvalUrls(MCP_SERVER_URL);
@@ -128,7 +144,12 @@ async function showConsent(request: Request, oauth: OAuthHelpers, idp: DemoIdp):
   return consentPage(user, authRequest, details, await oauth.beginConsent(authRequest), search);
 }
 
-async function submitConsent(request: Request, oauth: OAuthHelpers, idp: DemoIdp): Promise<Response> {
+async function submitConsent(
+  request: Request,
+  oauth: OAuthHelpers,
+  idp: DemoIdp,
+  gate: AccessGate,
+): Promise<Response> {
   if (!isSameOriginPost(request, ISSUER)) {
     return messagePage("Request refused", "This form was not sent from the consent page.", 403);
   }
@@ -160,16 +181,21 @@ async function submitConsent(request: Request, oauth: OAuthHelpers, idp: DemoIdp
     userId,
     metadata: {},
     scope,
-    props: { userId, tenantId, role } satisfies AuthProps,
+    props: { userId, tenantId, role, grantMark: await gate.grantMark() } satisfies GrantProps,
   });
   return redirect(redirectTo, approved.headers);
 }
 
-async function authorize(request: Request, workerEnv: AuthEnv, idp: DemoIdp): Promise<Response> {
+async function authorize(
+  request: Request,
+  workerEnv: AuthEnv,
+  idp: DemoIdp,
+  gate: AccessGate,
+): Promise<Response> {
   const oauth = authorizationServer.getOAuthApi(workerEnv);
   try {
     if (request.method === "GET") return await showConsent(request, oauth, idp);
-    if (request.method === "POST") return await submitConsent(request, oauth, idp);
+    if (request.method === "POST") return await submitConsent(request, oauth, idp, gate);
     return new Response(null, { status: 405, headers: { Allow: "GET, POST" } });
   } catch (error) {
     // redirectTo is only set once the client and its redirect URI have been verified.
@@ -184,17 +210,33 @@ async function authorize(request: Request, workerEnv: AuthEnv, idp: DemoIdp): Pr
   }
 }
 
+export { AttemptCounter } from "./attempt-counter";
+
 export default class AuthServer extends WorkerEntrypoint<AuthEnv> implements AuthServerBinding {
-  override fetch(request: Request): Promise<Response> {
+  readonly #gate = new AccessGate(this.env.DEMO_ACCESS_CODE);
+
+  override async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
-    const idp = new DemoIdp(this.env.OAUTH_KV, ISSUER);
-    if (pathname === "/authorize") return authorize(request, this.env, idp);
-    if (pathname === "/signin") return idp.handleSignIn(request);
+    const route = LIMITED_ROUTES.find((known) => known === pathname) ?? "other";
+    const tooMany = await refuseIfTooMany(this.env.AUTH_LIMIT, request, route);
+    if (tooMany) return tooMany;
+    if (pathname === ACCESS_PATH && request.method === "POST") {
+      const wait = await this.env.CODE_ATTEMPTS.getByName(clientKey(request)).attempt();
+      if (wait > 0) return tooManyRequests(route, wait);
+    }
+
+    const idp = new DemoIdp(this.env.OAUTH_KV, ISSUER, this.#gate);
+    if (pathname === "/authorize") return authorize(request, this.env, idp, this.#gate);
+    if (pathname === "/signin" || pathname === ACCESS_PATH) return idp.handleSignIn(request);
     return authorizationServer.fetch(request, this.env, this.ctx);
   }
 
-  validateToken(resource: string, token: string) {
-    return authorizationServer.validateToken<AuthProps>(resource, token, this.env);
+  /** Refuses tokens issued under an earlier access code, or while no code is set. */
+  async validateToken(resource: string, token: string) {
+    const valid = await authorizationServer.validateToken<GrantProps>(resource, token, this.env);
+    if (!valid || !(await this.#gate.isGrantMark(valid.props.grantMark))) return null;
+    const { userId, tenantId, role } = valid.props;
+    return { ...valid, props: { userId, tenantId, role } satisfies AuthProps };
   }
 
   async approvalPageClientId(): Promise<string> {

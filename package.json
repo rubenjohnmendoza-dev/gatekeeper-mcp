@@ -1,6 +1,6 @@
 {
   "name": "gatekeeper-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "A remote MCP server on Cloudflare Workers with role-based tools, human approval and a tamper-evident audit trail",
   "type": "module",
@@ -17,13 +17,19 @@
     "db:production": "wrangler d1 migrations apply DB --remote --env production --config wrangler.mcp.jsonc",
     "deploy:auth": "wrangler deploy --env production --config wrangler.auth.jsonc",
     "deploy:mcp": "wrangler deploy --env production --config wrangler.mcp.jsonc",
-    "demo": "node scripts/demo-flow.mjs"
+    "demo": "node scripts/demo-flow.mjs",
+    "demo:reset": "node scripts/reset-demo.mjs",
+    "access-code:local": "node scripts/access-code.mjs local",
+    "access-code:production": "node scripts/access-code.mjs production",
+    "sabotage": "node scripts/sabotage.mjs",
+    "check-limits": "node scripts/check-limits.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.2",
     "@cloudflare/workers-types": "5.20261223.1",
     "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "^22.20.8",
+    "esbuild": "0.28.2",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "wrangler": "4.177.0"

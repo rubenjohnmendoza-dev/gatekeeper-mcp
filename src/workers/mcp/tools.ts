@@ -119,7 +119,7 @@ function errorResult(value: object): CallToolResult {
 export function createMcpServer({ identity, store, approvalPageUrl, onDenied }: ServerOptions): Server {
   const tools = createTools(identity, store);
   const server = new Server(
-    { name: "gatekeeper-mcp", version: "0.2.0" },
+    { name: "gatekeeper-mcp", version: "0.3.0" },
     { capabilities: { tools: {} } },
   );
 

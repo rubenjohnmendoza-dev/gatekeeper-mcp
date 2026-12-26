@@ -5,7 +5,22 @@ export const MCP_URL = "https://mcp.example.test/mcp";
 export const MCP_ORIGIN = new URL(MCP_URL).origin;
 export const CLIENT_CALLBACK = "https://client.example.test/callback";
 
+/** The code in vitest.config.ts, only for tests. */
+export const ACCESS_CODE = "test-only-access-code";
+
 export type Send = (request: Request) => Promise<Response>;
+
+/** Gives a request an address. Each gets its own unless the test chose one, so limits stay apart. */
+export function withAddress(request: Request, ip = randomAddress()): Request {
+  if (request.headers.has("CF-Connecting-IP")) return request;
+  const headers = new Headers(request.headers);
+  headers.set("CF-Connecting-IP", ip);
+  return new Request(request, { headers });
+}
+
+export function randomAddress(): string {
+  return `10.${crypto.getRandomValues(new Uint8Array(3)).join(".")}`;
+}
 
 /** Just enough of a browser: it keeps cookies per site, sends Origin, and shows forms. */
 export class Browser {
@@ -114,11 +129,18 @@ export async function authorizeRequest(
   return { url: url.href, clientId, verifier };
 }
 
+export function enterCode(browser: Browser, signInUrl: string, code = ACCESS_CODE): Promise<Response> {
+  const url = new URL(signInUrl);
+  url.pathname = "/signin/access";
+  return browser.post(url.href, [["code", code]]);
+}
+
 /** Opens an authorization URL, signs in if asked to, and returns the consent page. */
 export async function openConsent(browser: Browser, url: string, userId: string): Promise<Response> {
   const first = await browser.get(url);
   if (first.status !== 303) return first;
   const signIn = locationOf(first);
+  await enterCode(browser, signIn);
   const signedIn = await browser.post(signIn, [["user", userId]]);
   return browser.get(locationOf(signedIn));
 }

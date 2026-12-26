@@ -3,7 +3,10 @@ import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
 // Reserved test domains, so nothing here can reach a real server.
-const ORIGINS = { ISSUER: "https://auth.example.test", MCP_SERVER_URL: "https://mcp.example.test/mcp" };
+const SETTINGS = { ISSUER: "https://auth.example.test", MCP_SERVER_URL: "https://mcp.example.test/mcp" };
+
+/** Only for these tests. The deployed code is a Worker secret. */
+const DEMO_ACCESS_CODE = "test-only-access-code";
 
 /** Auxiliary Workers must be plain JavaScript, so the real auth Worker is bundled first. */
 function bundleAuthWorker(): string {
@@ -25,7 +28,7 @@ export default defineConfig({
           cloudflareTest({
             remoteBindings: false,
             wrangler: { configPath: "./wrangler.auth.jsonc" },
-            miniflare: { bindings: ORIGINS },
+            miniflare: { bindings: { ...SETTINGS, DEMO_ACCESS_CODE } },
           }),
         ],
         test: { name: "auth", include: ["tests/workers/auth/*.test.ts"] },
@@ -37,7 +40,7 @@ export default defineConfig({
             remoteBindings: false,
             wrangler: { configPath: "./wrangler.mcp.jsonc" },
             miniflare: {
-              bindings: { ...ORIGINS, TEST_MIGRATIONS: await readD1Migrations("migrations") },
+              bindings: { ...SETTINGS, TEST_MIGRATIONS: await readD1Migrations("migrations") },
               serviceBindings: { AUTH_SERVER: "gatekeeper-auth" },
               workers: [
                 {
@@ -46,7 +49,11 @@ export default defineConfig({
                   scriptPath: bundleAuthWorker(),
                   compatibilityDate: "2026-12-22",
                   compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
-                  bindings: ORIGINS,
+                  bindings: { ...SETTINGS, DEMO_ACCESS_CODE },
+                  durableObjects: { CODE_ATTEMPTS: { className: "AttemptCounter", useSQLite: true } },
+                  ratelimits: {
+                    AUTH_LIMIT: { namespace_id: "730102", simple: { limit: 60, period: 60 } },
+                  },
                   kvNamespaces: ["OAUTH_KV"],
                 },
               ],

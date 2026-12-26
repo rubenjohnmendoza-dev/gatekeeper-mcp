@@ -2,14 +2,15 @@ import { env, exports } from "cloudflare:workers";
 import type { AuditEvent } from "../../../src/domain/types";
 import { D1Store } from "../../../src/store/d1-store";
 import type { McpEnv } from "../../../src/workers/mcp/index";
-import { Browser, ISSUER, locationOf, MCP_ORIGIN, MCP_URL, openConsent, allow } from "../browser";
+import { Browser, ISSUER, locationOf, MCP_ORIGIN, MCP_URL, openConsent, allow, withAddress } from "../browser";
 
 export const bindings = env as unknown as McpEnv;
 export const TENANT = "northwind-freight";
 const worker = (exports as unknown as { default: Fetcher }).default;
 
 /** Sends each request to the Worker that owns its address, as the internet would. */
-export function send(request: Request): Promise<Response> {
+export function send(original: Request): Promise<Response> {
+  const request = withAddress(original);
   const { origin } = new URL(request.url);
   if (origin === ISSUER) return bindings.AUTH_SERVER.fetch(request);
   if (origin === MCP_ORIGIN) return worker.fetch(request);

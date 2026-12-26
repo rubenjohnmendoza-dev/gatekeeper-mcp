@@ -5,6 +5,7 @@ import { TOOL_SCOPES } from "../../domain/policy";
 import type { ToolName } from "../../domain/types";
 import { D1Store } from "../../store/d1-store";
 import { approvalUrls, type AuthProps, type AuthServerBinding } from "../shared/contract";
+import { refuseIfTooMany } from "../shared/rate-limit";
 import { handleApprovals } from "./approvals";
 import { createMcpServer } from "./tools";
 
@@ -13,6 +14,8 @@ export interface McpEnv {
   /** Copies of each audit chain's head, kept outside the database. */
   AUDIT_ANCHORS: KVNamespace;
   AUTH_SERVER: AuthServerBinding & Fetcher;
+  /** Counted separately for the MCP endpoint and the approval page. */
+  MCP_LIMIT: RateLimit;
   /** The authorization server's public URL. */
   ISSUER: string;
   /** This endpoint's exact public URL, ending in /mcp. */
@@ -69,9 +72,14 @@ const resourceServer = new OAuthResourceServer<McpEnv, AuthProps>({
 });
 
 export default {
-  fetch(request, workerEnv, ctx) {
+  async fetch(request, workerEnv, ctx) {
     const { pathname } = new URL(request.url);
-    if (pathname.startsWith("/approvals/")) return handleApprovals(request, workerEnv);
+    const forApprovals = pathname.startsWith("/approvals/");
+    const route = forApprovals ? "/approvals" : "/mcp";
+    // Before the token check, so that guessing tokens is limited too.
+    const tooMany = await refuseIfTooMany(workerEnv.MCP_LIMIT, request, route);
+    if (tooMany) return tooMany;
+    if (forApprovals) return handleApprovals(request, workerEnv);
     return resourceServer.fetch(request, workerEnv, ctx);
   },
 } satisfies ExportedHandler<McpEnv>;

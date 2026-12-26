@@ -4,16 +4,30 @@
  * the approver confirms on the web page, the decision succeeds, and the audit chain verifies.
  *
  *   npm run demo -- http://localhost:8787/mcp
+ *   npm run demo -- http://localhost:8787/mcp --propose-only   stops with a proposal to approve by hand
+ *   npm run demo -- https://<MCP server>/mcp --signed-out        only the checks that need no access code
  *
  * The official MCP client library does discovery, registration, PKCE and tool calls. This script
  * plays the person at the browser by submitting the same forms. It only uses the demo users, and
- * it never prints a token.
+ * it never prints a token or the access code. The code comes from .dev.vars for localhost, and
+ * from the file that "npm run access-code:production" saved for the deployed demo.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { Client, StreamableHTTPClientTransport, UnauthorizedError } from "@modelcontextprotocol/client";
+import { patientFetch } from "./patient-fetch.mjs";
 
 const mcpUrl = new URL(process.argv[2] ?? "http://localhost:8787/mcp");
 const CALLBACK = "http://localhost:9/callback"; // Nothing listens here. The script reads the redirect.
+
+function readAccessCode() {
+  if (["localhost", "127.0.0.1"].includes(mcpUrl.hostname)) {
+    return /^DEMO_ACCESS_CODE="(.+)"$/m.exec(readFileSync(".dev.vars", "utf8"))[1];
+  }
+  return readFileSync(path.join(homedir(), ".gatekeeper", "demo-access-code.txt"), "utf8").trim();
+}
 
 function step(message) {
   console.log(`ok  ${message}`);
@@ -29,7 +43,7 @@ class Browser {
       const { origin } = next.url;
       const jar = this.#cookies.get(origin) ?? new Map();
       this.#cookies.set(origin, jar);
-      const response = await fetch(next.url, {
+      const response = await patientFetch(next.url, {
         method: next.form ? "POST" : "GET",
         body: next.form ? new URLSearchParams(next.form) : undefined,
         headers: {
@@ -55,9 +69,15 @@ class Browser {
 
 const field = (html, name) => new RegExp(`name="${name}" value="([^"]*)"`).exec(html)?.[1];
 
-/** Signs in as a demo user and allows the given scopes. */
+/** Enters the access code, signs in as a demo user and allows the given scopes. */
 async function signInAndAllow(browser, url, userId, scopes) {
   let page = await browser.open(url);
+  if (page.html.includes('name="code"')) {
+    page = await browser.open(new URL(`/signin/access${page.url.search}`, page.url), [
+      ["code", accessCode],
+    ]);
+    assert.equal(page.status, 200, "the access code was refused");
+  }
   if (page.url.pathname === "/signin") page = await browser.open(page.url, [["user", userId]]);
   assert.equal(page.status, 200, "consent page");
   return browser.open(new URL("/authorize", page.url), [
@@ -89,7 +109,7 @@ async function connectAs(userId, scopes) {
     saveDiscoveryState: (state) => void (saved.discovery = state),
     discoveryState: () => saved.discovery,
   };
-  const newTransport = () => new StreamableHTTPClientTransport(mcpUrl, { authProvider });
+  const newTransport = () => new StreamableHTTPClientTransport(mcpUrl, { authProvider, fetch: patientFetch });
 
   const first = newTransport();
   await assert.rejects(new Client({ name: "demo", version: "1.0.0" }).connect(first), UnauthorizedError);
@@ -104,16 +124,28 @@ async function connectAs(userId, scopes) {
   };
 }
 
-const signedOut = await fetch(mcpUrl, { method: "POST" });
+const signedOut = await patientFetch(mcpUrl, { method: "POST" });
 assert.equal(signedOut.status, 401);
 const metadataUrl = /resource_metadata="([^"]+)"/.exec(signedOut.headers.get("WWW-Authenticate"))[1];
-const metadata = await (await fetch(metadataUrl)).json();
+const metadata = await (await patientFetch(metadataUrl)).json();
 assert.equal(metadata.resource, mcpUrl.href);
 step(`signed-out request gets 401, and its metadata names ${metadata.authorization_servers[0]}`);
 
+const authOrigin = metadata.authorization_servers[0];
+const locked = await new Browser().open(`${authOrigin}/signin`);
+assert.match(locked.html, /name="code"/);
+assert.doesNotMatch(locked.html, /demo-approver/);
+const wrong = await new Browser().open(`${authOrigin}/signin/access`, [["code", "not-the-access-code"]]);
+assert.equal(wrong.status, 403);
+assert.doesNotMatch(wrong.html, /demo-approver/);
+step("demo users are hidden until the access code is right, and a wrong code is refused");
+
+if (process.argv.includes("--signed-out")) process.exit(0);
+
+const accessCode = readAccessCode();
 const operator = await connectAs("demo-operator", ["mcp:read", "mcp:write"]);
 const [exception] = await operator("list_exceptions", { status: "open" });
-assert.ok(exception, "There is no open demo exception left");
+assert.ok(exception, "There is no open demo exception left. Run: npm run demo:reset");
 const proposal = await operator("propose_action", {
   exceptionId: exception.id,
   resolution: "reship",
@@ -121,6 +153,11 @@ const proposal = await operator("propose_action", {
 });
 const approvalId = proposal.approval.id;
 step(`operator proposed "reship" for ${exception.id}`);
+
+if (process.argv.includes("--propose-only")) {
+  console.log(`\nWaiting for approval: ${proposal.approvalPage}`);
+  process.exit(0);
+}
 
 const approver = await connectAs("demo-approver", ["mcp:read", "mcp:approve"]);
 const decision = { approvalId, decision: "approve", reason: "Stock and address checked" };
