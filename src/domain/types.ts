@@ -4,6 +4,12 @@ export type Role = (typeof ROLES)[number];
 export const SCOPES = ["mcp:read", "mcp:write", "mcp:approve", "offline_access"] as const;
 export type Scope = (typeof SCOPES)[number];
 
+/**
+ * Lets a person confirm a decision on the approval page. It is kept out of SCOPES because
+ * no MCP token may ever carry it.
+ */
+export const CONFIRM_SCOPE = "approval:confirm";
+
 export const TOOL_NAMES = [
   "list_exceptions",
   "get_exception",
@@ -14,7 +20,7 @@ export const TOOL_NAMES = [
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
-/** Who is calling. Phase 2 builds this from a verified token, never from tool input. */
+/** Who is calling. Built from a verified token, never from tool input. */
 export interface Identity {
   /** An opaque ID. It is written to the audit log, so it must not be an email or a name. */
   readonly userId: string;
@@ -62,8 +68,25 @@ export interface Approval {
   readonly decidedAt: string | null;
 }
 
+/**
+ * Proof that a person confirmed one decision on the approval page. It is bound to one
+ * tenant, approval, approver and decision, expires, and works once.
+ */
+export interface Confirmation {
+  /** SHA-256 of the token. The token itself is shown to the approver once and never stored. */
+  readonly tokenHash: string;
+  readonly tenantId: string;
+  readonly approvalId: string;
+  readonly approverId: string;
+  readonly decision: Decision;
+  readonly issuedAt: string;
+  readonly expiresAt: string;
+  readonly usedAt: string | null;
+}
+
 export type AuditAction =
   | "action_proposed"
+  | "confirmation_issued"
   | "action_approved"
   | "action_rejected"
   | "exception_resolved"
@@ -79,7 +102,7 @@ export type JsonValue =
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
 
-/** Field names match the planned database columns. */
+/** Field names match the database columns. */
 export interface AuditEvent {
   readonly seq: number;
   readonly tenant_id: string;
@@ -123,6 +146,13 @@ export const ERROR_MESSAGES = {
   approval_already_decided: "This approval has already been decided.",
   self_approval_forbidden: "You proposed this action, so someone else must decide it.",
   approval_exception_mismatch: "This approval is not the one its exception is waiting for.",
+  confirmation_required:
+    "A person must confirm this decision on the approval page first. Pass the token they receive as confirmationToken.",
+  confirmation_invalid: "This confirmation token is not valid. A newer one may have replaced it.",
+  confirmation_wrong_approver: "This confirmation token was issued to a different approver.",
+  confirmation_mismatch: "This confirmation token is for a different approval or decision.",
+  confirmation_used: "This confirmation token has already been used.",
+  confirmation_expired: "This confirmation token has expired. Confirm the decision again.",
   write_conflict: "Too many simultaneous changes. Nothing was saved. Try again.",
 } as const;
 export type ErrorCode = keyof typeof ERROR_MESSAGES;

@@ -1,6 +1,14 @@
+import { createApprovalGate, type ApprovalGate } from "../src/domain/gate";
 import { createTools, type ToolOptions, type Tools } from "../src/domain/service";
 import { InMemoryStore, type Store } from "../src/domain/store";
-import type { Exception, Identity, Resolution, Role } from "../src/domain/types";
+import {
+  CONFIRM_SCOPE,
+  type Decision,
+  type Exception,
+  type Identity,
+  type Resolution,
+  type Role,
+} from "../src/domain/types";
 
 // Every tenant, person, shipment and event here is invented.
 export const TENANT = "northwind-freight";
@@ -46,6 +54,29 @@ export function seededStore(): InMemoryStore {
 
 export function toolsFor(caller: Identity, store: Store, options: ToolOptions = {}): Tools {
   return createTools(caller, store, { now: () => new Date(NOW), ...options });
+}
+
+/** The approval page, as the given user sees it after signing in there. */
+export function gateFor(
+  caller: Identity = identity("approver"),
+  store: Store,
+  options: ToolOptions = {},
+): ApprovalGate {
+  const signedIn = { ...caller, scopes: [CONFIRM_SCOPE] };
+  return createApprovalGate(signedIn, store, { now: () => new Date(NOW), ...options });
+}
+
+/** Confirms on the approval page and returns the token the person is shown. */
+export async function confirm(
+  store: Store,
+  approvalId: string,
+  decision: Decision,
+  userId = "user-approver",
+): Promise<string> {
+  const gate = gateFor(identity("approver", { userId }), store);
+  const result = await gate.confirm({ approvalId, decision });
+  if (!result.ok) throw new Error(`Setup failed: ${result.error.code}`);
+  return result.data.token;
 }
 
 /** Proposes as the operator and returns the new approval's ID. */

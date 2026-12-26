@@ -4,7 +4,7 @@ export const GENESIS_HASH = "0".repeat(64);
 export const GENESIS_HEAD: ChainHead = { seq: 0, hash: GENESIS_HASH };
 
 export async function sha256Hex(text: string): Promise<string> {
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -89,11 +89,15 @@ export async function sealEvents(
  * Links alone cannot show that the newest events were deleted, so the chain is also
  * compared with a head recorded somewhere else. The check is only as trustworthy as
  * the place that head came from.
+ *
+ * The anchor is an older or equal head kept outside the database. The chain must still
+ * contain it, which also catches a rewrite of both the events and the recorded head.
  */
 export async function verifyChain(
   tenantId: string,
   events: readonly AuditEvent[],
   expectedHead: ChainHead,
+  anchor?: ChainHead | null,
 ): Promise<ChainVerification> {
   let previous = GENESIS_HEAD;
   for (const event of events) {
@@ -114,6 +118,11 @@ export async function verifyChain(
   if (previous.hash !== expectedHead.hash) {
     // The links hold, so the chain was replaced or the head was changed. Neither says where.
     return { valid: false, firstBadSeq: Math.max(previous.seq, 1) };
+  }
+  if (anchor && anchor.seq > previous.seq) return { valid: false, firstBadSeq: previous.seq + 1 };
+  if (anchor && anchor.seq > 0 && events[anchor.seq - 1]?.hash !== anchor.hash) {
+    // Rewritten at or before the anchored event. The anchor alone cannot say where.
+    return { valid: false, firstBadSeq: anchor.seq };
   }
   return { valid: true, firstBadSeq: null };
 }

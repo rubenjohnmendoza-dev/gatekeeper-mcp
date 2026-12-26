@@ -1,4 +1,4 @@
-import { ROLES, SCOPES, type Identity, type Role, type Scope, type ToolName } from "./types";
+import { CONFIRM_SCOPE, ROLES, SCOPES, type Identity, type Role, type Scope, type ToolName } from "./types";
 
 const READ_TOOLS = [
   "list_exceptions",
@@ -55,5 +55,12 @@ export function authorize(identity: Identity, tool: ToolName): AuthorizationDeci
   if (!TOOL_SCOPES[tool].every((scope) => identity.scopes.includes(scope))) {
     return { allowed: false, code: "insufficient_scope" };
   }
+  return { allowed: true };
+}
+
+/** Confirming on the approval page needs the approver role and a scope no MCP token can have. */
+export function authorizeConfirmation(identity: Identity): AuthorizationDecision {
+  if (identity.role !== "approver") return { allowed: false, code: "role_not_permitted" };
+  if (!identity.scopes.includes(CONFIRM_SCOPE)) return { allowed: false, code: "insufficient_scope" };
   return { allowed: true };
 }

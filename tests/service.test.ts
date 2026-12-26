@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { canonicalJson } from "../src/domain/audit";
+import { canonicalJson, sha256Hex } from "../src/domain/audit";
+import { createApprovalGate } from "../src/domain/gate";
 import {
   MAX_ID_LENGTH,
   MAX_LOG_LIMIT,
@@ -7,7 +8,7 @@ import {
   TOOL_FIELDS,
   type Tools,
 } from "../src/domain/service";
-import { InMemoryStore, type CommitResult } from "../src/domain/store";
+import { InMemoryStore, type CommitResult, type Store } from "../src/domain/store";
 import {
   SCOPES,
   TOOL_NAMES,
@@ -20,7 +21,9 @@ import {
 } from "../src/domain/types";
 import {
   auditEvents,
+  confirm,
   exception,
+  gateFor,
   identity,
   NOW,
   OTHER_TENANT,
@@ -66,6 +69,7 @@ describe("approval flow", () => {
     const result = await toolsFor(identity("approver"), store).decide_approval({
       approvalId,
       ...APPROVE,
+      confirmationToken: await confirm(store, approvalId, "approve"),
     });
 
     expect(result.ok).toBe(true);
@@ -84,8 +88,9 @@ describe("approval flow", () => {
       (await auditEvents(store)).map((e) => [e.seq, e.action, e.actor, e.target_type, e.target_id]),
     ).toEqual([
       [1, "action_proposed", "user-operator", "approval", approvalId],
-      [2, "action_approved", "user-approver", "approval", approvalId],
-      [3, "exception_resolved", "user-approver", "exception", "exc-1"],
+      [2, "confirmation_issued", "user-approver", "approval", approvalId],
+      [3, "action_approved", "user-approver", "approval", approvalId],
+      [4, "exception_resolved", "user-approver", "exception", "exc-1"],
     ]);
   });
 
@@ -93,7 +98,8 @@ describe("approval flow", () => {
     const store = seededStore();
     const approvalId = await propose(store);
     const approver = toolsFor(identity("approver"), store);
-    expect((await approver.decide_approval({ approvalId, ...REJECT })).ok).toBe(true);
+    const confirmationToken = await confirm(store, approvalId, "reject");
+    expect((await approver.decide_approval({ approvalId, ...REJECT, confirmationToken })).ok).toBe(true);
 
     expect(await store.getException(TENANT, "exc-1")).toMatchObject({
       status: "open",
@@ -102,6 +108,7 @@ describe("approval flow", () => {
     expect((await store.getApproval(TENANT, approvalId))?.status).toBe("rejected");
     expect((await auditEvents(store)).map((e) => e.action)).toEqual([
       "action_proposed",
+      "confirmation_issued",
       "action_rejected",
     ]);
 
@@ -136,10 +143,16 @@ describe("approval flow", () => {
     const store = seededStore();
     const approvalId = await propose(store);
     const approver = toolsFor(identity("approver"), store);
-    await approver.decide_approval({ approvalId, ...APPROVE });
+    // A second approver confirmed the opposite before the first decision was made.
+    const lateToken = await confirm(store, approvalId, "reject", "checker-b");
+    const confirmationToken = await confirm(store, approvalId, "approve");
+    await approver.decide_approval({ approvalId, ...APPROVE, confirmationToken });
     const approval = await store.getApproval(TENANT, approvalId);
 
-    const second = await approver.decide_approval({ approvalId, ...REJECT });
+    const second = await toolsFor(
+      identity("approver", { userId: "checker-b" }),
+      store,
+    ).decide_approval({ approvalId, ...REJECT, confirmationToken: lateToken });
 
     expect(codeOf(second)).toBe("approval_already_decided");
     expect(await store.getApproval(TENANT, approvalId)).toEqual(approval);
@@ -164,14 +177,18 @@ describe("simultaneous calls", () => {
   it("lets only one of two simultaneous approvers win", async () => {
     const store = seededStore();
     const approvalId = await propose(store);
+    const tokenA = await confirm(store, approvalId, "approve", "checker-a");
+    const tokenB = await confirm(store, approvalId, "reject", "checker-b");
     const [approved, rejected] = await Promise.all([
       toolsFor(identity("approver", { userId: "checker-a" }), store).decide_approval({
         approvalId,
         ...APPROVE,
+        confirmationToken: tokenA,
       }),
       toolsFor(identity("approver", { userId: "checker-b" }), store).decide_approval({
         approvalId,
         ...REJECT,
+        confirmationToken: tokenB,
       }),
     ]);
 
@@ -306,6 +323,8 @@ describe("denials", () => {
       ["decide_approval", { ...decide, approvalId: null }],
       ["decide_approval", { ...decide, decision: "APPROVE" }],
       ["decide_approval", { ...decide, reason: undefined }],
+      ["decide_approval", { ...decide, confirmationToken: "" }],
+      ["decide_approval", { ...decide, confirmationToken: { usedAt: null } }],
     ];
     for (const [tool, input] of bad) {
       const store = seededStore();
@@ -384,7 +403,8 @@ describe("read tools", () => {
     const store = seededStore();
     const approvalId = await propose(store);
     const approver = toolsFor(identity("approver"), store);
-    await approver.decide_approval({ approvalId, ...APPROVE });
+    const confirmationToken = await confirm(store, approvalId, "approve");
+    await approver.decide_approval({ approvalId, ...APPROVE, confirmationToken });
     const page = await approver.get_audit_log({ afterSeq: 1, limit: 1 });
     expect(page.ok && page.data.map((event) => event.seq)).toEqual([2]);
   });
@@ -413,7 +433,8 @@ describe("audit trail", () => {
     const store = new TamperedStore([exception()]);
     const approvalId = await propose(store);
     const approver = toolsFor(identity("approver"), store);
-    await approver.decide_approval({ approvalId, ...APPROVE });
+    const confirmationToken = await confirm(store, approvalId, "approve");
+    await approver.decide_approval({ approvalId, ...APPROVE, confirmationToken });
     const verify = () => approver.verify_audit_chain({ tenantId: TENANT });
 
     expect(await verify()).toEqual({ ok: true, data: { valid: true, firstBadSeq: null } });
@@ -422,7 +443,7 @@ describe("audit trail", () => {
     expect(await verify()).toEqual({ ok: true, data: { valid: false, firstBadSeq: 2 } });
 
     store.tamper = (events) => events.slice(0, -1);
-    expect(await verify()).toEqual({ ok: true, data: { valid: false, firstBadSeq: 3 } });
+    expect(await verify()).toEqual({ ok: true, data: { valid: false, firstBadSeq: 4 } });
   });
 
   it("never stores raw arguments in audit events, for allowed or denied calls", async () => {
@@ -513,7 +534,7 @@ describe("context harvesting", () => {
       get_audit_log: ["afterSeq", "limit"],
       verify_audit_chain: ["tenantId"],
       propose_action: ["exceptionId", "resolution", "reason"],
-      decide_approval: ["approvalId", "decision", "reason"],
+      decide_approval: ["approvalId", "decision", "reason", "confirmationToken"],
     });
   });
 
@@ -564,6 +585,154 @@ describe("context harvesting", () => {
       const code = codeOf(await callRaw(tool, validInput[tool], seededStore()));
       expect(code, tool).toBe(tool === "decide_approval" ? "approval_not_found" : null);
     }
+  });
+});
+
+describe("human confirmation", () => {
+  const approver = identity("approver");
+
+  function decideWith(store: Store, approvalId: string, confirmationToken?: string, caller = approver) {
+    const input = { approvalId, ...APPROVE };
+    return toolsFor(caller, store).decide_approval(
+      confirmationToken === undefined ? input : { ...input, confirmationToken },
+    );
+  }
+
+  it("an approver's model cannot decide without a person's confirmation", async () => {
+    const store = seededStore();
+    const approvalId = await propose(store);
+
+    expect(codeOf(await decideWith(store, approvalId))).toBe("confirmation_required");
+    expect(codeOf(await decideWith(store, approvalId, "gkc_guess"))).toBe("confirmation_invalid");
+
+    expect((await store.getApproval(TENANT, approvalId))?.status).toBe("pending");
+    expect((await auditEvents(store)).slice(1).map((e) => [e.action, e.target_id, e.payload])).toEqual([
+      ["tool_denied", approvalId, { tool: "decide_approval", reason: "confirmation_required" }],
+      ["tool_denied", approvalId, { tool: "decide_approval", reason: "confirmation_invalid" }],
+    ]);
+  });
+
+  it("refuses a token issued to a different approver", async () => {
+    const store = seededStore();
+    const approvalId = await propose(store);
+    const token = await confirm(store, approvalId, "approve", "checker-b");
+    expect(codeOf(await decideWith(store, approvalId, token))).toBe("confirmation_wrong_approver");
+    expect((await store.getApproval(TENANT, approvalId))?.status).toBe("pending");
+  });
+
+  it("refuses a token issued for a different approval or the opposite decision", async () => {
+    const store = seededStore();
+    const first = await propose(store, "exc-1");
+    const second = await propose(store, "exc-2");
+    const forFirst = await confirm(store, first, "approve");
+    expect(codeOf(await decideWith(store, second, forFirst))).toBe("confirmation_mismatch");
+    const toReject = await confirm(store, second, "reject");
+    expect(codeOf(await decideWith(store, second, toReject))).toBe("confirmation_mismatch");
+  });
+
+  it("refuses an expired token, and accepts one just before it expires", async () => {
+    const at = (time: string) => ({ now: () => new Date(time) });
+    for (const [time, code] of [
+      ["2027-01-04T09:05:00.000Z", "confirmation_expired"],
+      ["2027-01-04T09:04:59.999Z", null],
+    ] as const) {
+      const store = seededStore();
+      const approvalId = await propose(store);
+      const confirmationToken = await confirm(store, approvalId, "approve");
+      const result = await toolsFor(approver, store, at(time)).decide_approval({
+        approvalId,
+        ...APPROVE,
+        confirmationToken,
+      });
+      expect(codeOf(result), time).toBe(code);
+    }
+  });
+
+  it("accepts a token once, even when it is used twice at the same moment", async () => {
+    const store = seededStore();
+    const approvalId = await propose(store);
+    const token = await confirm(store, approvalId, "approve");
+    const both = await Promise.all([
+      decideWith(store, approvalId, token),
+      decideWith(store, approvalId, token),
+    ]);
+    expect(both.map(codeOf).sort()).toEqual(["confirmation_used", null]);
+    expect(codeOf(await decideWith(store, approvalId, token))).toBe("confirmation_used");
+  });
+
+  it("cancels an approver's earlier token when they confirm again", async () => {
+    const store = seededStore();
+    const approvalId = await propose(store);
+    const approve = await confirm(store, approvalId, "approve");
+    await confirm(store, approvalId, "reject");
+    expect(codeOf(await decideWith(store, approvalId, approve))).toBe("confirmation_invalid");
+  });
+
+  it("never stores the token, or returns its hash from a tool", async () => {
+    const store = seededStore();
+    const approvalId = await propose(store);
+    const token = await confirm(store, approvalId, "approve");
+    const result = await decideWith(store, approvalId, token);
+    expect(result.ok && Object.keys(result.data).sort()).toEqual(["approval", "exception"]);
+    const saved = [await auditEvents(store), await store.getConfirmation(TENANT, await sha256Hex(token))];
+    expect(saved[1]).toMatchObject({ usedAt: NOW });
+    expect(JSON.stringify(saved)).not.toContain(token);
+  });
+
+  it("the approval page refuses proposers, other roles and MCP scopes, and records it", async () => {
+    const store = seededStore();
+    const approvalId = await propose(store);
+    const input = { approvalId, decision: "approve" } as const;
+    const proposer = identity("approver", { userId: "user-operator" });
+    const asGate = (caller: Identity) => gateFor(caller, store).confirm(input);
+    const withMcpToken = createApprovalGate(identity("approver", { scopes: SCOPES }), store);
+
+    expect(codeOf(await asGate(proposer))).toBe("self_approval_forbidden");
+    expect(codeOf(await asGate(identity("operator")))).toBe("role_not_permitted");
+    expect(codeOf(await withMcpToken.confirm(input))).toBe("insufficient_scope");
+    expect((await auditEvents(store)).slice(1).map((e) => e.payload)).toEqual([
+      { tool: "confirm_decision", reason: "self_approval_forbidden" },
+      { tool: "confirm_decision", reason: "role_not_permitted" },
+      { tool: "confirm_decision", reason: "insufficient_scope" },
+    ]);
+  });
+});
+
+describe("free-text reasons", () => {
+  const operator = identity("operator");
+  const proposeWith = (store: Store, reason: string) =>
+    toolsFor(operator, store).propose_action({ exceptionId: "exc-1", resolution: "refund", reason });
+
+  it("strips control and invisible characters before a reason is stored", async () => {
+    const store = seededStore();
+    const tagText = String.fromCodePoint(0xe0041, 0xe0042);
+    const result = await proposeWith(
+      store,
+      `Crushed\u0000\u001b[31m\r\nin\ttransit\u200b\u202e${tagText}\ud800 `,
+    );
+    expect(result.ok && result.data.approval.proposalReason).toBe("Crushed[31m in transit");
+    expect((await auditEvents(store))[0]?.payload).toMatchObject({
+      reason: { redacted: true, length: "Crushed[31m in transit".length },
+    });
+  });
+
+  it("refuses an oversized reason, or one with nothing visible, without repeating it", async () => {
+    const secret = "invented-context-";
+    const oversized = secret.repeat(20);
+    expect(oversized.length).toBeGreaterThan(MAX_REASON_LENGTH);
+    const padded = `ok${"\u200b".repeat(MAX_REASON_LENGTH)}`;
+    for (const reason of [oversized, padded, "\u200b\u0000\n"]) {
+      const store = seededStore();
+      const result = await proposeWith(store, reason);
+      expect(codeOf(result)).toBe("invalid_input");
+      expect(JSON.stringify([result, await auditEvents(store)])).not.toContain(secret);
+      expect((await store.getException(TENANT, "exc-1"))?.status).toBe("open");
+    }
+  });
+
+  it("accepts a reason of exactly the documented maximum of 200 characters", async () => {
+    expect(MAX_REASON_LENGTH).toBe(200);
+    expect((await proposeWith(seededStore(), "x".repeat(200))).ok).toBe(true);
   });
 });
 

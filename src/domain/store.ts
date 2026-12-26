@@ -3,6 +3,7 @@ import type {
   Approval,
   AuditEvent,
   ChainHead,
+  Confirmation,
   Exception,
   ExceptionStatus,
   NonEmptyArray,
@@ -17,6 +18,19 @@ export interface StoreChange {
   readonly events: NonEmptyArray<AuditEvent>;
   readonly exception?: Exception;
   readonly approval?: Approval;
+  /** Replaces the same approver's earlier confirmation for the same approval, if there is one. */
+  readonly confirmation?: Confirmation;
+}
+
+export interface AuditChain {
+  readonly events: AuditEvent[];
+  /** The recorded head, read in the same snapshot as the events. */
+  readonly head: ChainHead;
+  /**
+   * A head recorded outside the database, or null if there is none. It must be read before the
+   * events. It may be older than the chain, never newer, unless events have gone missing.
+   */
+  readonly anchor?: ChainHead | null;
 }
 
 export type CommitResult =
@@ -28,11 +42,12 @@ export interface Store {
   getException(tenantId: string, id: string): Promise<Exception | null>;
   getApproval(tenantId: string, id: string): Promise<Approval | null>;
 
+  getConfirmation(tenantId: string, tokenHash: string): Promise<Confirmation | null>;
+
   /** Returns GENESIS_HEAD for a tenant with no events. */
   getAuditHead(tenantId: string): Promise<ChainHead>;
   listAuditEvents(tenantId: string, afterSeq: number, limit: number): Promise<AuditEvent[]>;
-  /** The whole chain and its recorded head, read as one consistent snapshot. */
-  readAuditChain(tenantId: string): Promise<{ events: AuditEvent[]; head: ChainHead }>;
+  readAuditChain(tenantId: string): Promise<AuditChain>;
 
   /**
    * Saves everything or nothing.
@@ -52,6 +67,8 @@ export interface Store {
 interface Tenant {
   readonly exceptions: Map<string, Exception>;
   readonly approvals: Map<string, Approval>;
+  /** Keyed by approval and approver, so each approver has at most one per approval. */
+  readonly confirmations: Map<string, Confirmation>;
   readonly events: AuditEvent[];
   head: ChainHead;
 }
@@ -79,6 +96,11 @@ export class InMemoryStore implements Store {
     return structuredClone(this.#tenant(tenantId).approvals.get(id) ?? null);
   }
 
+  async getConfirmation(tenantId: string, tokenHash: string): Promise<Confirmation | null> {
+    const all = [...this.#tenant(tenantId).confirmations.values()];
+    return structuredClone(all.find((item) => item.tokenHash === tokenHash) ?? null);
+  }
+
   async getAuditHead(tenantId: string): Promise<ChainHead> {
     return structuredClone(this.#tenant(tenantId).head);
   }
@@ -88,7 +110,7 @@ export class InMemoryStore implements Store {
     return structuredClone(later.slice(0, limit));
   }
 
-  async readAuditChain(tenantId: string): Promise<{ events: AuditEvent[]; head: ChainHead }> {
+  async readAuditChain(tenantId: string): Promise<AuditChain> {
     const { events, head } = this.#tenant(tenantId);
     return structuredClone({ events, head });
   }
@@ -99,20 +121,30 @@ export class InMemoryStore implements Store {
     if (change.events[0].prev_hash !== tenant.head.hash) {
       return { ok: false, reason: "chain_conflict" };
     }
-    const { events, exception, approval } = structuredClone(change);
+    const { events, exception, approval, confirmation } = structuredClone(change);
     for (const event of events) {
       tenant.events.push(event);
       tenant.head = { seq: event.seq, hash: event.hash };
     }
     if (exception) tenant.exceptions.set(exception.id, exception);
     if (approval) tenant.approvals.set(approval.id, approval);
+    if (confirmation) {
+      const key = JSON.stringify([confirmation.approvalId, confirmation.approverId]);
+      tenant.confirmations.set(key, confirmation);
+    }
     return { ok: true };
   }
 
   #tenant(tenantId: string): Tenant {
     let tenant = this.#tenants.get(tenantId);
     if (!tenant) {
-      tenant = { exceptions: new Map(), approvals: new Map(), events: [], head: GENESIS_HEAD };
+      tenant = {
+        exceptions: new Map(),
+        approvals: new Map(),
+        confirmations: new Map(),
+        events: [],
+        head: GENESIS_HEAD,
+      };
       this.#tenants.set(tenantId, tenant);
     }
     return tenant;

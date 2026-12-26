@@ -208,6 +208,36 @@ describe("verifyChain", () => {
   });
 });
 
+describe("verifyChain with an anchor", () => {
+  it("accepts an anchor that is equal to the head, older, or not recorded yet", async () => {
+    const events = await chain(4);
+    for (const anchor of [null, GENESIS_HEAD, headOf(events.slice(0, 2)), headOf(events)]) {
+      expect(await verifyChain(TENANT, events, headOf(events), anchor)).toEqual(INTACT);
+    }
+  });
+
+  it("detects a chain cut short even when the recorded head was changed to match", async () => {
+    const events = await chain(5);
+    const cut = events.slice(0, 3);
+    expect(await verifyChain(TENANT, cut, headOf(cut))).toEqual(INTACT);
+    expect(await verifyChain(TENANT, cut, headOf(cut), headOf(events))).toEqual({
+      valid: false,
+      firstBadSeq: 4,
+    });
+  });
+
+  it("detects a chain that was fully rewritten together with its recorded head", async () => {
+    const events = await chain(3);
+    const rewritten = [
+      ...(await sealEvents(GENESIS_HEAD, [{ ...draft(1), actor: "user-x" }, draft(2), draft(3)])),
+    ];
+    expect(await verifyChain(TENANT, rewritten, headOf(rewritten), headOf(events))).toEqual({
+      valid: false,
+      firstBadSeq: 3,
+    });
+  });
+});
+
 describe("redactText", () => {
   it("keeps only the length", () => {
     expect(redactText("Call Ana on 555-0100")).toEqual({ redacted: true, length: 20 });
