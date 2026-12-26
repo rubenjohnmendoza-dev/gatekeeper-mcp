@@ -2,14 +2,14 @@
 
 A remote MCP server on Cloudflare Workers. AI assistants can look up problems and propose fixes, but a different person must approve each one on a web page, and every step goes into a tamper-evident audit log.
 
-**Status: Phase 2.** Deployed as a demo with invented data and three demo users.
+**Status: Phase 2. The demo is offline.** It was deployed and tested on 26 December 2026, then its public addresses were switched off. You can run everything [locally](#quickstart).
 
 | | |
 |---|---|
-| MCP endpoint | `https://gatekeeper-mcp.rubenmendoza.workers.dev/mcp` |
-| Authorization server | `https://gatekeeper-auth.rubenmendoza.workers.dev` |
+| MCP endpoint (offline) | `https://gatekeeper-mcp.rubenmendoza.workers.dev/mcp` |
+| Authorization server (offline) | `https://gatekeeper-auth.rubenmendoza.workers.dev` |
 
-> **The demo sign-in has no password.** Anyone with the link can act as any demo user. It shows how the controls work. It isn't ready for real data. See [Limitations](#limitations).
+> **The demo sign-in has no password.** Anyone who can reach it can act as any demo user, which is why it is not left online. It shows how the controls work. It isn't ready for real data. See [Limitations](#limitations).
 
 ## Problem
 
@@ -144,7 +144,7 @@ These are the main threats. The [full threat model](docs/threat-model.md) has 20
 
 ## Results
 
-Measured on 26 December 2026.
+Measured on 26 December 2026. The deployed checks were made while the demo was online.
 
 | Check | Result |
 |---|---|
@@ -175,7 +175,7 @@ Tests: `npm test`. Types: `npm run typecheck`.
 ## Deploy your own
 
 1. Create the storage: `npx wrangler kv namespace create gatekeeper-oauth`, the same for `gatekeeper-audit-anchors`, and `npx wrangler d1 create gatekeeper-mcp`.
-2. Put the three IDs and your own URLs in the `production` part of [wrangler.auth.jsonc](wrangler.auth.jsonc) and [wrangler.mcp.jsonc](wrangler.mcp.jsonc). The IDs aren't secrets: they are useless without access to the account.
+2. Put the three IDs and your own URLs in the `production` part of [wrangler.auth.jsonc](wrangler.auth.jsonc) and [wrangler.mcp.jsonc](wrangler.mcp.jsonc). The IDs aren't secrets: they are useless without access to the account. Set `workers_dev` to `true` in both files, because it is off here.
 3. Run `npm run db:production`, then `npm run deploy:auth`, then `npm run deploy:mcp`. The order matters, because the MCP server binds to the authorization server.
 4. Check it: `npm run demo -- https://<your MCP server>/mcp`
 
@@ -186,7 +186,7 @@ Each demo run resolves one of the six demo exceptions.
 - **The demo sign-in proves nothing.** The human check is only as strong as the sign-in behind it. An AI agent that controls a browser could pick the approver too.
 - **The model writes the decision reason,** and the approver doesn't see it on the page.
 - **A reason can still carry up to 200 characters** of something it shouldn't. It is stored and shown to users in the same tenant.
-- **No rate limits.** Anyone can fill the public demo with proposals and refused calls.
+- **No rate limits.** While the demo is online, anyone can fill it with proposals and refused calls.
 - **Full account access beats the audit log.** The hashes use no secret key, and the copy in KV is in the same Cloudflare account.
 - **The KV copy can lag** by a minute or so, and during that time it can miss a deletion.
 - **Role changes take up to a day** to reach a connection that refreshes itself.

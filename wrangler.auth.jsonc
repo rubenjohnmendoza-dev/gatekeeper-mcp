@@ -16,7 +16,8 @@
   "env": {
     "production": {
       "name": "gatekeeper-auth",
-      "workers_dev": true,
+      // Offline: no public address. Set to true and deploy to bring it back.
+      "workers_dev": false,
       "preview_urls": false,
       "vars": {
         "ISSUER": "https://gatekeeper-auth.rubenmendoza.workers.dev",
