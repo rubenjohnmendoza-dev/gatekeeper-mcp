@@ -1,0 +1,28 @@
+// The authorization server: sign-in, consent and tokens.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "gatekeeper-auth",
+  "main": "src/workers/auth/index.ts",
+  "compatibility_date": "2026-12-22",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // Invocation logs are off because they record full URLs, and a sign-in callback URL has a code.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  // The top level is for local development. See env.production for the deployed Worker.
+  "vars": {
+    "ISSUER": "http://localhost:8788",
+    "MCP_SERVER_URL": "http://localhost:8787/mcp"
+  },
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  "env": {
+    "production": {
+      "name": "gatekeeper-auth",
+      "workers_dev": true,
+      "preview_urls": false,
+      "vars": {
+        "ISSUER": "https://gatekeeper-auth.rubenmendoza.workers.dev",
+        "MCP_SERVER_URL": "https://gatekeeper-mcp.rubenmendoza.workers.dev/mcp"
+      },
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "f2a08bc23d504f0ab499f8a7354a1aed" }]
+    }
+  }
+}
