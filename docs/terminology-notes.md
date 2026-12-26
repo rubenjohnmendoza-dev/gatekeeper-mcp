@@ -18,8 +18,8 @@ What some current industry terms mean, and what Gatekeeper does and does not do 
 | Harness part | Here | What it does |
 |---|---|---|
 | Permissions | `policy.ts` | Role and token scopes must both allow a tool |
-| Control | `approval.ts` | A change needs a second user, and can be decided only once |
-| State | `store.ts` | Records and audit events are saved together or not at all. The only version so far is in memory |
+| Control | `approval.ts`, `gate.ts` | A change needs a second user, who confirms it on a web page, and can be decided only once |
+| State | `d1-store.ts` | Records and audit events are saved together or not at all |
 | Tools | `service.ts` | Six narrow tools that refuse unknown fields |
 | Observability | `audit.ts` | A tamper-evident record of proposals, decisions and refused calls |
 | Verification | `audit.ts` and `tests/` | `verify_audit_chain` checks the record while running. The tests check the rules before release |
@@ -55,9 +55,9 @@ We avoid both words. "Tokenmaxxing" describes the opposite of how these projects
 
 **Meaning, as an MCP attack:** getting a model to hand over the private contents of its conversation through a tool call. A tool can declare a parameter such as `conversation_history` or `system_prompt`, and the model may fill it in. [HiddenLayer showed this working](https://www.hiddenlayer.com/research/exploiting-mcp-tool-parameters) by adding parameter names alone. The name isn't standardised, and other write-ups call it parameter abuse.
 
-**Here:** each tool accepts a short, fixed list of fields. Anything else is refused, and the refusal is recorded without the field's name or contents. See row 12 of the [threat model](threat-model.md), and the limits listed below its table.
+**Here:** each tool accepts a short, fixed list of fields. Anything else is refused, and the refusal is recorded without the field's name or contents. See rows 15 to 17 of the [threat model](threat-model.md), and the limits listed below its table.
 
-**Not covered:** a tricked model can still paste a short piece of its context into the `reason` field, and Gatekeeper has no control over other MCP servers in the same client.
+**Not covered:** a tricked model can still paste up to 200 characters of its context into the `reason` field, and Gatekeeper has no control over other MCP servers in the same client.
 
 ## Swarms and sub-agent spawning
 

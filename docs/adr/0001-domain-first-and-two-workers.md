@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 26 December 2026
+- Reviewed for Phase 2 on 26 December 2026: decision kept. See the end.
 
 ## Context
 
@@ -39,6 +40,28 @@ The core in `src/domain` uses only standard JavaScript and Web Crypto, which Nod
 
 - Two deployments, two sets of settings, and a token check between them.
 - The resource server must check issuer, audience, expiry and scopes itself. Forgetting the audience check is a known risk, so it needs its own test.
+
+## Phase 2 review
+
+The question was whether one Worker with `OAuthProvider` had become the standard, simpler and equally safe choice. It hasn't. Cloudflare's [authorization guide](https://developers.cloudflare.com/agents/model-context-protocol/protocol/authorization/) now builds two Workers, and treats the single `OAuthProvider` Worker as an existing setup to migrate from.
+
+So the decision stands, and is now built:
+
+- **`gatekeeper-auth`** uses `OAuthAuthorizationServer`. It holds the sessions, grants and tokens in its own KV namespace, and has no access to the database.
+- **`gatekeeper-mcp`** uses `OAuthResourceServer`. It holds the database, and has no access to the KV namespace with grants and tokens.
+- A **Service Binding** joins them. The MCP Worker calls `validateToken()` privately, so there is no public token-checking endpoint. The library checks audience and expiry, and our tests check that it does.
+
+One thing was added to the original plan. The approval page is a second OAuth resource, so its tokens and the MCP tokens can't be used in place of each other. [ADR 0002](0002-human-confirmation-gate.md) explains it.
+
+**Names that changed.** Checked against the current documentation rather than memory:
+
+| Expected | Current |
+|---|---|
+| `@cloudflare/vitest-pool-workers` | `@cloudflare/vitest-plugin` |
+| `OAuthProvider` in one Worker | `OAuthAuthorizationServer` and `OAuthResourceServer` |
+| `McpAgent`, or `createMcpHandler` from `agents/mcp` with SDK v1 | `createMcpHandler` from `agents/mcp/server` with `@modelcontextprotocol/server` (SDK v2) |
+
+**A choice inside the MCP Worker.** It uses the SDK's low-level `Server`, not `McpServer`. `McpServer` checks tool input before our code runs, so a refused call would never reach the audit log.
 
 ## Alternatives considered
 
