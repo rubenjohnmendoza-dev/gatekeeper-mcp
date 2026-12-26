@@ -123,8 +123,19 @@ export class D1Store implements Store {
       if (isChainConflict(error)) return { ok: false, reason: "chain_conflict" };
       throw error;
     }
-    await this.#recordAnchor(change);
+    await this.#tryRecordAnchor(change);
     return { ok: true };
+  }
+
+  /** Copies the current head to KV and returns it. Only call this after verifying the chain. */
+  async recordAnchor(tenantId: string): Promise<ChainHead> {
+    const head = await this.getAuditHead(tenantId);
+    await this.#putAnchor(tenantId, head);
+    return head;
+  }
+
+  #putAnchor(tenantId: string, { seq, hash }: ChainHead): Promise<void> {
+    return this.#anchors.put(anchorKey(tenantId), JSON.stringify({ seq, hash }));
   }
 
   #selectHead(tenantId: string): D1PreparedStatement {
@@ -219,10 +230,10 @@ export class D1Store implements Store {
    * Copies the new head to KV. The change is already saved, so a failure here must not be
    * reported as a failed change. The next write records a newer anchor.
    */
-  async #recordAnchor({ tenantId, events }: StoreChange): Promise<void> {
+  async #tryRecordAnchor({ tenantId, events }: StoreChange): Promise<void> {
     const last = events[events.length - 1] ?? events[0];
     try {
-      await this.#anchors.put(anchorKey(tenantId), JSON.stringify({ seq: last.seq, hash: last.hash }));
+      await this.#putAnchor(tenantId, { seq: last.seq, hash: last.hash });
     } catch {
       console.warn("audit_anchor_not_recorded");
     }

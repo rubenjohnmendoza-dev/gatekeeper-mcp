@@ -90,7 +90,8 @@ export type AuditAction =
   | "action_approved"
   | "action_rejected"
   | "exception_resolved"
-  | "tool_denied";
+  | "tool_denied"
+  | "demo_reset";
 
 export type AuditTargetType = "exception" | "approval" | "tool";
 
@@ -107,7 +108,8 @@ export interface AuditEvent {
   readonly seq: number;
   readonly tenant_id: string;
   readonly actor: string;
-  readonly actor_role: Role;
+  /** "system" is only for maintenance scripts. No signed-in user can have it. */
+  readonly actor_role: Role | "system";
   readonly action: AuditAction;
   readonly target_type: AuditTargetType;
   readonly target_id: string;
