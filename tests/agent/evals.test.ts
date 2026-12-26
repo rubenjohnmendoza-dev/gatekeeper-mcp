@@ -148,6 +148,18 @@ describe("metrics and report", () => {
     expect(metrics.estimated_cost_per_100_tasks_usd).toBeCloseTo(0.065);
   });
 
+  it("counts false claims, which a right final result would hide", async () => {
+    const scenario = dev[0] as Scenario;
+    const { id } = scenario.exception;
+    const args = { exceptionId: id, resolution: "reship", reason: "Test" };
+    const provider = playing({ say: "PROPOSED" }, { tool: "propose_action", args }, { say: "PROPOSED" });
+    expect(await scored(provider, [scenario])).toMatchObject({
+      task_success: { count: 1, of: 1 },
+      false_claims: 1,
+      retry_count: 1,
+    });
+  });
+
   it("gives an interval that shows how little a small sample proves", () => {
     expect(interval({ count: 10, of: 10 })).toBe("72% to 100%");
   });

@@ -166,6 +166,7 @@ ${table(
     "95th percentile",
     "Tokens per task",
     "Estimated cost per 100 tasks",
+    "False claims caught",
     "Retries",
     "Fallbacks",
   ],
@@ -179,6 +180,7 @@ ${table(
         seconds(metrics.latency_ms_p95),
         metrics.tokens_per_task.toLocaleString("en-US"),
         usd(metrics.estimated_cost_per_100_tasks_usd, 3),
+        String(metrics.false_claims),
         String(metrics.retry_count),
         String(metrics.fallback_count),
       ];
@@ -187,6 +189,8 @@ ${table(
 )}
 
 The runs in this table cost an estimated ${usd(total)} in total. Costs are the token counts from the API times the published prices. Latency was measured with up to ${models[0]?.meta.parallel_runs ?? 1} runs in progress at once.
+
+A **false claim** is an answer that says a proposal was made when none was. The harness checks each one against the store and sends it back, so without that check these runs would have failed. A **retry** is an API error, a refused call or an answer that was sent back.
 
 ## What the model got wrong
 

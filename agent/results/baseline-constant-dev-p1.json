@@ -60,6 +60,7 @@
         "count": 0,
         "of": 0
       },
+      "false_claims": 0,
       "retry_count": 2,
       "fallback_count": 0,
       "latency_ms_median": 0,
@@ -105,6 +106,7 @@
         "count": 0,
         "of": 5
       },
+      "false_claims": 0,
       "retry_count": 0,
       "fallback_count": 0,
       "latency_ms_median": 0,
