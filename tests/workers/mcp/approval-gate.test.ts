@@ -13,13 +13,13 @@ import {
   bindings,
   callTool,
   codeOf,
+  confirmAsPerson,
   events,
   openApproval,
   openException,
   send,
   store,
   TENANT,
-  tokenOnPage,
 } from "./helpers";
 
 const SESSION = "__Host-gatekeeper-approver";
@@ -43,21 +43,6 @@ async function propose(): Promise<{ approvalId: string; exceptionId: string; url
     reason: "Crushed in transit",
   });
   return { approvalId: value.approval.id, exceptionId, url: value.approvalPage };
-}
-
-/** What a person does: open the page, sign in, and press a button. */
-async function confirmAsPerson(
-  approvalId: string,
-  decision: "approve" | "reject" = "approve",
-  browser = new Browser(send),
-): Promise<string> {
-  const html = await (await openApproval(browser, approvalId)).text();
-  const response = await browser.post(`${MCP_ORIGIN}/approvals/${approvalId}`, [
-    ["csrf", hiddenField(html, "csrf")],
-    ["decision", decision],
-  ]);
-  expect(response.status).toBe(200);
-  return tokenOnPage(await response.text());
 }
 
 function decide(approvalId: string, confirmationToken?: string, decision = "approve") {

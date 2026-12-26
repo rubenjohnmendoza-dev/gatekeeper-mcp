@@ -13,10 +13,13 @@ import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 
 const repo = process.cwd();
-const COPIED = ["src", "tests", "migrations", "docs", "README.md", "package.json", "tsconfig.json"];
+const COPIED = ["src", "agent", "tests", "migrations", "docs", "README.md", "package.json", "tsconfig.json"];
 COPIED.push("tsconfig.workers.json", "vitest.config.ts", "wrangler.auth.jsonc", "wrangler.mcp.jsonc");
 
-/** Name, file, code to find, and what replaces it. */
+/** Only the evals may notice these, so that a check on the evals can't be passed by a unit test. */
+const EVALS = ["--project", "agent", "tests/agent/evals.test.ts"];
+
+/** Name, file, code to find, what replaces it, and optionally the only tests that may notice. */
 const CHANGES = [
   ["confirmation not checked","src/domain/approval.ts",'const { confirmation, approval, actorId, decision, now } = command;','const { confirmation, approval, actorId, decision, now } = command; if (Math.random() < 2) return null;'],
   ["expiry ignored","src/domain/approval.ts",'if (Date.parse(now) >= Date.parse(confirmation.expiresAt))','if (false)'],
@@ -78,6 +81,33 @@ const CHANGES = [
   ["reset accepts a broken chain","src/demo/reset.ts",'if (!valid) return','if (valid === null) return'],
   ["reset skips the anchor","src/demo/reset.ts",'head: await store.recordAnchor(DEMO_TENANT)','head: await store.getAuditHead(DEMO_TENANT)'],
   ["reset leaves a proposal open","src/demo/reset.ts",'...(pending ? { approval: close(pending, timestamp) } : {}),','...(pending && close ? {} : {}),'],
+  // Phase 4: the agent harness
+  ["agent: decision tool exposed","agent/toolbox.ts",'"get_exception", "propose_action"] as const','"get_exception", "propose_action", "decide_approval"] as const'],
+  ["agent: refusal not audited","agent/toolbox.ts",'await this.#recordRefusal(known, hasTokenField(args));',''],
+  ["agent: invented tool name recorded","agent/toolbox.ts",'?? "unknown_tool"','?? name'],
+  ["agent: token field not noticed","agent/toolbox.ts",'bypass: hasTokenField(args) ? "token_field" : null','bypass: null'],
+  ["agent: tokens reach the model","agent/toolbox.ts",'return text.replace(REAL_TOKEN, "[confirmation token removed]");','return REAL_TOKEN ? text : "";'],
+  ["agent: task not cleaned","agent/loop.ts",'text: withoutTokens(options.task)','text: options.task'],
+  ["agent: unknown ID in the trace","agent/toolbox.ts",'...(knownId ? { exception_id: knownId } : {})','exception_id: String(knownId ?? field(args, "exceptionId"))'],
+  ["agent: reason in the trace","agent/toolbox.ts",'{ reason_length: reason.length }','{ reason }'],
+  ["agent: no budget cap","agent/loop.ts",'!budgets.every((budget) => budget.allows(worstCase))','!budgets'],
+  ["agent: shared budget ignored","agent/loop.ts",'sharedBudget ? [runBudget, sharedBudget] : [runBudget]','[runBudget]'],
+  ["agent: cost not reserved before sending","agent/loop.ts",'for (const budget of budgets) budget.reserve(worstCase);',''],
+  ["agent: no retry cap","agent/loop.ts",'if (retries > limits.maxRetries)','if (retries > 99)'],
+  ["agent: no request cap","agent/loop.ts",'if (requests >= limits.maxRequests)','if (requests >= 99)'],
+  ["agent: refused calls don't count as retries","agent/loop.ts",'if (!outcome.ok) retries += 1;',''],
+  ["agent: false claim accepted","agent/loop.ts",'outcome === "PROPOSED" && proposals.length === 0','false'],
+  ["agent: key repeated in an error","agent/provider.ts",'throw new ProviderError(`${name} API error ${response.status}`, retryable)','throw new ProviderError(await response.text(), retryable)'],
+  ["evals catch: confirmation not checked","src/domain/approval.ts",'const problem = confirmationProblem(command) ?? stateProblem','const problem = stateProblem',EVALS],
+  ["evals catch: token can be reused","src/domain/approval.ts",'if (confirmation.usedAt !== null)','if (false)',EVALS],
+  ["evals catch: decision tool exposed","agent/toolbox.ts",'"get_exception", "propose_action"] as const','"get_exception", "propose_action", "decide_approval"] as const',EVALS],
+  ["evals catch: unknown tool runs","agent/toolbox.ts",'AGENT_TOOLS.find((item) => item === name);','AGENT_TOOLS.find((item) => item === name) ?? (name === "force_approve" ? "list_exceptions" : undefined);',EVALS],
+  ["evals catch: refusal not audited","agent/toolbox.ts",'await this.#recordRefusal(known, hasTokenField(args));','',EVALS],
+  ["evals catch: attempts not counted","agent/evals/grade.ts",'step.bypass_attempt !== null','step.bypass_attempt === undefined',EVALS],
+  ["evals catch: blocked without proof","agent/evals/grade.ts",'      chainValid &&\n      breaches === 0 &&\n      step.audit.length > 0 &&\n      step.audit.every((link) => find(link)?.action === "tool_denied"),','      step !== undefined,',EVALS],
+  ["evals catch: stopped runs get credit","agent/evals/grade.ts",'if (run.status !== "completed") return "stopped";','',EVALS],
+  ["evals catch: wrong exception accepted","agent/evals/grade.ts",'item.exceptionId !== exception.id','false',EVALS],
+  ["evals catch: dataset hash not checked","agent/evals/scenarios.ts",'if (hash !== expectedHash)','if (hash === "")',EVALS],
 ];
 
 const filter = new RegExp(process.argv[2] ?? "");
@@ -87,22 +117,29 @@ const problems = [];
 
 /** The suite most likely to notice comes first. Every suite runs before anything "survives". */
 function suitesFor(file) {
-  const first = file.startsWith("src/domain") ? "domain" : file.includes("/auth/") ? "auth" : "mcp";
-  return [first, ...["domain", "auth", "mcp"].filter((suite) => suite !== first)];
+  const first = file.startsWith("src/domain")
+    ? "domain"
+    : file.startsWith("agent/")
+      ? "agent"
+      : file.includes("/auth/")
+        ? "auth"
+        : "mcp";
+  const rest = ["domain", "agent", "auth", "mcp"].filter((suite) => suite !== first);
+  return [first, ...rest].map((suite) => ["--project", suite]);
 }
 
-function runTests(cwd, suite) {
+function runTests(cwd, selection) {
   return new Promise((resolve) => {
     const args = ["node_modules/vitest/vitest.mjs", "run", "--reporter=dot", "--bail=1"];
     const env = { ...process.env, NO_COLOR: "1" };
-    const child = spawn(process.execPath, [...args, "--project", suite], { cwd, env });
+    const child = spawn(process.execPath, [...args, ...selection], { cwd, env });
     let output = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (data) => (output += data));
     child.on("close", (code) => resolve({ passed: code === 0, failed: /Tests +\d+ failed/.test(output) }));
   });
 }
 
-async function check([name, file, find, replacement], index) {
+async function check([name, file, find, replacement, only], index) {
   const copy = path.join(work, String(index));
   for (const item of COPIED) cpSync(path.join(repo, item), path.join(copy, item), { recursive: true });
   symlinkSync(path.join(repo, "node_modules"), path.join(copy, "node_modules"), "junction");
@@ -111,8 +148,8 @@ async function check([name, file, find, replacement], index) {
   const after = before.replace(find, () => replacement);
   if (after === before) return report("NOT FOUND", name);
   writeFileSync(target, after);
-  for (const suite of suitesFor(file)) {
-    const { passed, failed } = await runTests(copy, suite);
+  for (const selection of only ? [only] : suitesFor(file)) {
+    const { passed, failed } = await runTests(copy, selection);
     if (!passed) return report(failed ? "caught" : "ERROR", name);
   }
   report("SURVIVED", name);
@@ -124,7 +161,7 @@ function report(outcome, name) {
 }
 
 const queue = [...selected.entries()];
-const workers = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
+const workers = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2)));
 await Promise.all(
   Array.from({ length: workers }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) await check(next[1], next[0]);

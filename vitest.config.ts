@@ -23,6 +23,9 @@ export default defineConfig({
         test: { name: "domain", environment: "node", include: ["tests/*.test.ts"] },
       },
       {
+        test: { name: "agent", environment: "node", include: ["tests/agent/*.test.ts"] },
+      },
+      {
         // The authorization server by itself.
         plugins: [
           cloudflareTest({

@@ -1,6 +1,9 @@
 node_modules/
 coverage/
 dist/
+
+# Unsanitized prompts and replies, only for local debugging
+agent/raw/
 *.log
 
 # Secrets and local Cloudflare state

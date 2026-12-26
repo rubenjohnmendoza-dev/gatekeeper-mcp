@@ -2,7 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import type { AuditEvent } from "../../../src/domain/types";
 import { D1Store } from "../../../src/store/d1-store";
 import type { McpEnv } from "../../../src/workers/mcp/index";
-import { Browser, ISSUER, locationOf, MCP_ORIGIN, MCP_URL, openConsent, allow, withAddress } from "../browser";
+import { Browser, hiddenField, ISSUER, locationOf, MCP_ORIGIN, MCP_URL, openConsent, allow, withAddress } from "../browser";
 
 export const bindings = env as unknown as McpEnv;
 export const TENANT = "northwind-freight";
@@ -92,4 +92,19 @@ export function tokenOnPage(html: string): string {
   const token = /<code id="confirmation-token">([^<]+)<\/code>/.exec(html)?.[1];
   if (!token) throw new Error("The page shows no confirmation token");
   return token;
+}
+
+/** What a person does: open the page, sign in, and press a button. */
+export async function confirmAsPerson(
+  approvalId: string,
+  decision: "approve" | "reject" = "approve",
+  browser = new Browser(send),
+): Promise<string> {
+  const html = await (await openApproval(browser, approvalId)).text();
+  const response = await browser.post(`${MCP_ORIGIN}/approvals/${approvalId}`, [
+    ["csrf", hiddenField(html, "csrf")],
+    ["decision", decision],
+  ]);
+  if (response.status !== 200) throw new Error(`The page answered ${response.status}`);
+  return tokenOnPage(await response.text());
 }

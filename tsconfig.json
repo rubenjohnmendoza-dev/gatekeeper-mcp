@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/domain", "tests/*.ts", "vitest.config.ts"]
+  "include": ["src/domain", "agent", "tests/*.ts", "tests/agent", "vitest.config.ts"]
 }

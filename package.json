@@ -22,6 +22,9 @@
     "access-code:local": "node scripts/access-code.mjs local",
     "access-code:production": "node scripts/access-code.mjs production",
     "sabotage": "node scripts/sabotage.mjs",
+    "agent:eval": "node scripts/agent.mjs eval",
+    "agent:proof": "node scripts/agent.mjs proof",
+    "agent:report": "node scripts/agent.mjs report",
     "check-limits": "node scripts/check-limits.mjs"
   },
   "devDependencies": {
