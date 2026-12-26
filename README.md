@@ -176,12 +176,11 @@ Measured on 26 December 2026.
 | Signed-out request to the deployed endpoint | 401, with the correct metadata. Also seen in a browser |
 | Access gate on the deployed Workers | Demo users stay hidden, and a wrong code is refused |
 | Audit log in the deployed database | UPDATE and DELETE are both refused |
-| Full flow, from proposal to approval, on the deployed Workers | Passed before the access code was added. **Not repeated since** |
-| Full flow with the access code | Passed on the local servers |
+| Full flow with the access code, on the deployed Workers | All 8 steps passed |
 | Repeated requests to the deployed Workers | 429 after 10 access code attempts. `/mcp` let 139 through against a limit of 120, and `/signin` 68 against 60 |
 | MCP Inspector 2.20.0 against the local server | Listed all six tools. Signed out, it asked for sign-in |
 
-**What is not verified live:** entering the correct access code on the deployed site, and the full flow after it. The one attempt stopped at a network timeout on the test computer. The demo script now tries again when a connection can't be opened.
+**About the live run:** a script played both users, on an unreliable internet connection. The passing run had to retry one connection. An earlier attempt stopped partway, with a proposal waiting and nothing approved. The script tries again only when a connection was never opened, so it can't send a decision twice.
 
 These tests check the rules. They don't measure how well an AI model uses the tools, and no time saving is claimed, because neither has been measured.
 
