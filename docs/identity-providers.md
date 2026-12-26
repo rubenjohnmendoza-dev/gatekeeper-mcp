@@ -1,6 +1,6 @@
 # Using a real identity provider
 
-The demo sign-in in [demo-idp.ts](../src/workers/auth/demo-idp.ts) proves nothing about who someone is. This page describes how to replace it. **Neither option below has been built or tested here**, because both need secrets or account settings.
+The demo is protected by a shared access code, a demo sign-in and rate limits. The access code limits who gets in, but the sign-in in [demo-idp.ts](../src/workers/auth/demo-idp.ts) proves nothing about who someone is. This page describes how to replace it. **Neither option below has been built or tested here**, because both need secrets or account settings.
 
 ## What to replace
 
@@ -39,6 +39,6 @@ Access can require multi-factor sign-in for the approver group by policy.
 
 ## Before using either for real
 
-- Remove `DEMO_USERS`, and test that a demo user ID can no longer sign in.
+- Remove `DEMO_USERS` and the access gate in `access-gate.ts`, and test that a demo user ID can no longer sign in.
 - Shorten how long a role is trusted, by checking it again when a token is refreshed.
-- Add rate limits to `/oauth/register`, `/signin` and `/mcp`.
+- Review the rate limits. Limits for each user fit a real sign-in better than limits for each address.

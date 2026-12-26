@@ -2,14 +2,14 @@
 
 A remote MCP server on Cloudflare Workers. AI assistants can look up problems and propose fixes, but a different person must approve each one on a web page, and every step goes into a tamper-evident audit log.
 
-**Status: Phase 2. The demo is offline.** It was deployed and tested on 26 December 2026, then its public addresses were switched off. You can run everything [locally](#quickstart).
+**Status: working demo** with invented data. The live version needs an access code, which you can ask me for. You can also run everything [locally](#quickstart) without an account.
 
 | | |
 |---|---|
-| MCP endpoint (offline) | `https://gatekeeper-mcp.rubenmendoza.workers.dev/mcp` |
-| Authorization server (offline) | `https://gatekeeper-auth.rubenmendoza.workers.dev` |
+| MCP endpoint | `https://gatekeeper-mcp.rubenmendoza.workers.dev/mcp` |
+| Authorization server | `https://gatekeeper-auth.rubenmendoza.workers.dev` |
 
-> **The demo sign-in has no password.** Anyone who can reach it can act as any demo user, which is why it is not left online. It shows how the controls work. It isn't ready for real data. See [Limitations](#limitations).
+> **The access code decides who can use the demo, not who they are.** Anyone who has it can pick any demo user. It isn't ready for real data. See [Limitations](#limitations).
 
 ## Problem
 
@@ -46,16 +46,18 @@ The Worker that issues tokens can't read the database, and the Worker that handl
 |---|---|
 | [src/domain](src/domain) | All the rules: access, approvals, confirmations, audit chain. No Cloudflare code |
 | [src/store](src/store) | The same storage contract, on D1 |
-| [src/workers/auth](src/workers/auth) | The authorization server and demo sign-in |
+| [src/workers/auth](src/workers/auth) | The authorization server, access gate and demo sign-in |
 | [src/workers/mcp](src/workers/mcp) | The MCP endpoint and approval page. They translate HTTP, and leave decisions to the domain |
+| [src/demo](src/demo) | The demo reset |
 | [migrations](migrations) | Tables, constraints, triggers and invented demo data |
 
 ## Sign-in flow
 
 1. The assistant calls `/mcp` without a token. It gets a 401 that points to the server's metadata.
 2. The metadata names the authorization server. The assistant registers and opens the sign-in page, using PKCE.
-3. The user picks a demo user. The consent page shows the app's name, where access will be sent, and each permission.
-4. The assistant gets an access token that lasts 15 minutes and works only at `/mcp`. It gets a refresh token, for up to a day, only if the user allows it.
+3. The user enters the demo access code. Until it is right, the page doesn't show the demo users.
+4. The user picks a demo user. The consent page shows the app's name, where access will be sent, and each permission.
+5. The assistant gets an access token that lasts 15 minutes and works only at `/mcp`. It gets a refresh token, for up to a day, only if the user allows it.
 
 | Demo user | Role |
 |---|---|
@@ -63,7 +65,23 @@ The Worker that issues tokens can't read the database, and the Worker that handl
 | Theo Brandt | `operator` |
 | Ines Varga | `approver` |
 
-[Identity providers](docs/identity-providers.md) describes how to swap in GitHub or Cloudflare Access. Neither is built.
+The access code is a Worker secret. Without one, nobody can sign in and no token is accepted. Changing it ends every session and token.
+
+**What protects the demo today** is the access code, the demo sign-in and the rate limits. [Identity providers](docs/identity-providers.md) describes how to swap in GitHub or Cloudflare Access. Neither is built.
+
+### Rate limits
+
+| Requests from one address | Limit per minute |
+|---|---|
+| Access code attempts | 10 |
+| `/signin`, `/authorize`, `/oauth/token`, `/oauth/register`, and everything else on the authorization server | 60 each |
+| `/mcp` | 120 |
+| The approval page | 120 |
+
+Over the limit, the answer is 429 with `Retry-After`. One IPv6 /64 network counts as one address.
+
+- **The access code limit is strict.** A Durable Object counts every attempt, worldwide.
+- **The others are approximate.** They use Cloudflare's rate limiting binding, which counts separately in each location. They limit floods, and are not meant to be exact. [ADR 0004](docs/adr/0004-demo-access-and-rate-limits.md) has the measurements.
 
 ## Tool catalog
 
@@ -125,7 +143,7 @@ sequenceDiagram
 
 ## Threat model
 
-These are the main threats. The [full threat model](docs/threat-model.md) has 20, and lists what isn't covered. A test fails if a test name in either table doesn't exist.
+These are the main threats. The [full threat model](docs/threat-model.md) has 23, and lists what isn't covered. A test fails if a test name in either table doesn't exist.
 
 | # | Threat | Control | Test |
 |---|---|---|---|
@@ -141,52 +159,73 @@ These are the main threats. The [full threat model](docs/threat-model.md) has 20
 | 10 | Unknown or extra fields | Refused on every tool | `rejects an unknown field on every tool` |
 | 11 | Context harvesting in the free-text reason | 200 characters, cleaned, never in the audit log | `refuses an oversized reason, or one with nothing visible, without repeating it`, `keeps the raw reason out of the audit_log table` |
 | 12 | Secret leakage in logs | Fixed messages, hashed tokens | `stores no usable token, code or session, and logs none`, `never repeats a refused reason in the reply, the audit log or the console` |
+| 13 | Strangers use the public demo | Access code before user choice, closed if unset | `hides the demo users until the correct access code is entered`, `fails closed when the access code is unset or too short` |
+| 14 | Guessing and flooding | Rate limits for each address and route | `access code guesses get 429 after exactly 10 in a minute, even all at once or if the next is right`, `the MCP endpoint gets 429 after 120 requests in a minute, before the token is checked` |
 
 ## Results
 
-Measured on 26 December 2026. The deployed checks were made while the demo was online.
+Measured on 26 December 2026.
 
 | Check | Result |
 |---|---|
-| Automated tests | 208 of 208 passed |
+| Automated tests | 226 of 226 passed |
 | Domain rules and documentation checks, in Node | 148 |
-| Authorization server, in the Workers runtime | 17 |
-| MCP server, approval page and D1, in the Workers runtime with the real auth Worker | 43 |
-| Signed-out request to the deployed endpoint | 401, with the correct metadata |
-| Full demo flow against the deployed Workers | All 7 steps passed |
+| Authorization server, in the Workers runtime | 29 |
+| MCP server, approval page and D1, in the Workers runtime with the real auth Worker | 49 |
+| Sabotage checks: controls broken on purpose, one at a time | 59 of 59 caught by a test |
+| Signed-out request to the deployed endpoint | 401, with the correct metadata. Also seen in a browser |
+| Access gate on the deployed Workers | Demo users stay hidden, and a wrong code is refused |
+| Audit log in the deployed database | UPDATE and DELETE are both refused |
+| Full flow, from proposal to approval, on the deployed Workers | Passed before the access code was added. **Not repeated since** |
+| Full flow with the access code | Passed on the local servers |
+| Repeated requests to the deployed Workers | 429 after 10 access code attempts. `/mcp` let 139 through against a limit of 120, and `/signin` 68 against 60 |
 | MCP Inspector 2.20.0 against the local server | Listed all six tools. Signed out, it asked for sign-in |
+
+**What is not verified live:** entering the correct access code on the deployed site, and the full flow after it. The one attempt stopped at a network timeout on the test computer. The demo script now tries again when a connection can't be opened.
 
 These tests check the rules. They don't measure how well an AI model uses the tools, and no time saving is claimed, because neither has been measured.
 
 ## Quickstart
 
-Needs Node 22 or newer. Nothing here needs a Cloudflare account or a secret.
+Needs Node 22 or newer. Nothing here needs a Cloudflare account.
 
 1. Install: `npm install`
-2. Create the local database: `npm run db:local`
-3. Start the authorization server: `npm run dev:auth`
-4. In a second terminal, start the MCP server: `npm run dev:mcp`
-5. In a third, run the whole flow: `npm run demo -- http://localhost:8787/mcp`
+2. Create a local access code, saved in `.dev.vars`: `npm run access-code:local`
+3. Create the local database: `npm run db:local`
+4. Start the authorization server: `npm run dev:auth`
+5. In a second terminal, start the MCP server: `npm run dev:mcp`
+6. In a third, run the whole flow: `npm run demo -- http://localhost:8787/mcp`
 
 To explore it yourself, connect an MCP client to `http://localhost:8787/mcp`.
 
-Tests: `npm test`. Types: `npm run typecheck`.
+| Command | What it does |
+|---|---|
+| `npm test` | Runs every test |
+| `npm run typecheck` | Checks the types |
+| `npm run sabotage` | Breaks each control in a copy and checks that a test notices. Takes about two minutes |
+| `npm run check-limits -- <MCP URL>` | Sends too many requests to running Workers and shows when 429 begins |
+| `npm run demo:reset` | Reopens the six demo exceptions. Add `-- --production` for the deployed demo |
+
+**The reset keeps history.** It never deletes audit events. It adds a `demo_reset` event for each exception it reopens, closes open proposals, and records the audit head again. If the audit chain doesn't verify, it refuses to run, so it can't hide tampering.
 
 ## Deploy your own
 
 1. Create the storage: `npx wrangler kv namespace create gatekeeper-oauth`, the same for `gatekeeper-audit-anchors`, and `npx wrangler d1 create gatekeeper-mcp`.
-2. Put the three IDs and your own URLs in the `production` part of [wrangler.auth.jsonc](wrangler.auth.jsonc) and [wrangler.mcp.jsonc](wrangler.mcp.jsonc). The IDs aren't secrets: they are useless without access to the account. Set `workers_dev` to `true` in both files, because it is off here.
-3. Run `npm run db:production`, then `npm run deploy:auth`, then `npm run deploy:mcp`. The order matters, because the MCP server binds to the authorization server.
-4. Check it: `npm run demo -- https://<your MCP server>/mcp`
+2. Put the three IDs and your own URLs in the `production` part of [wrangler.auth.jsonc](wrangler.auth.jsonc) and [wrangler.mcp.jsonc](wrangler.mcp.jsonc). The IDs aren't secrets: they are useless without access to the account.
+3. Run `npm run db:production`.
+4. Set the access code: `npm run access-code:production`. It is never shown. A copy goes in `.gatekeeper` in your home folder, outside the repository. Add `-- --rotate` to replace it.
+5. Run `npm run deploy:auth`, then `npm run deploy:mcp`. The order matters, because the MCP server binds to the authorization server.
+6. Check it: `npm run demo -- https://<your MCP server>/mcp`. Add `--signed-out` for only the checks that need no access code.
 
-Each demo run resolves one of the six demo exceptions.
+Each demo run resolves one of the six demo exceptions. To close the demo quickly, run `npx wrangler secret delete DEMO_ACCESS_CODE --env production --config wrangler.auth.jsonc`.
 
 ## Limitations
 
-- **The demo sign-in proves nothing.** The human check is only as strong as the sign-in behind it. An AI agent that controls a browser could pick the approver too.
+- **The demo sign-in proves nothing about identity.** The human check is only as strong as the sign-in behind it. An AI agent that controls a browser and has the access code could pick the approver too.
+- **The access code is shared.** Anyone can pass it on, and it can't be withdrawn from one person without changing it for all.
 - **The model writes the decision reason,** and the approver doesn't see it on the page.
 - **A reason can still carry up to 200 characters** of something it shouldn't. It is stored and shown to users in the same tenant.
-- **No rate limits.** While the demo is online, anyone can fill it with proposals and refused calls.
+- **Flood limits are approximate.** Someone with many addresses can send more, and anyone with the code can still fill the demo with proposals.
 - **Full account access beats the audit log.** The hashes use no secret key, and the copy in KV is in the same Cloudflare account.
 - **The KV copy can lag** by a minute or so, and during that time it can miss a deletion.
 - **Role changes take up to a day** to reach a connection that refreshes itself.
