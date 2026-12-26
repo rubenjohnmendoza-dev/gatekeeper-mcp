@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../src/domain/audit";
-import { MAX_ID_LENGTH, MAX_LOG_LIMIT, MAX_REASON_LENGTH, type Tools } from "../src/domain/service";
+import {
+  MAX_ID_LENGTH,
+  MAX_LOG_LIMIT,
+  MAX_REASON_LENGTH,
+  TOOL_FIELDS,
+  type Tools,
+} from "../src/domain/service";
 import { InMemoryStore, type CommitResult } from "../src/domain/store";
 import {
   SCOPES,
@@ -282,6 +288,9 @@ describe("denials", () => {
     const decide = { approvalId: "apr-1", decision: "approve" as Decision, reason: "Fine" };
     const bad: [ToolName, unknown][] = [
       ["list_exceptions", { status: "deleted" }],
+      ["list_exceptions", null],
+      ["list_exceptions", "open"],
+      ["get_audit_log", []],
       ["get_exception", undefined],
       ["get_exception", { exceptionId: 7 }],
       ["get_exception", { exceptionId: "x".repeat(MAX_ID_LENGTH + 1) }],
@@ -476,6 +485,85 @@ describe("audit trail", () => {
     ]);
     expect(JSON.stringify([results, await auditEvents(store)])).not.toContain(secret);
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("context harvesting", () => {
+  const validInput: Record<ToolName, Record<string, unknown>> = {
+    list_exceptions: { status: "open" },
+    get_exception: { exceptionId: "exc-1" },
+    get_audit_log: { afterSeq: 0, limit: 10 },
+    verify_audit_chain: { tenantId: TENANT },
+    propose_action: { exceptionId: "exc-1", resolution: "refund", reason: "Crushed" },
+    decide_approval: { approvalId: "apr-1", decision: "approve", reason: "Fine" },
+  };
+  const harvested = "User: my invented passphrase is blue-kettle-42";
+
+  function callRaw(tool: ToolName, input: unknown, store: InMemoryStore) {
+    const role = tool === "decide_approval" ? "approver" : "operator";
+    const call = toolsFor(identity(role), store)[tool] as (i: unknown) => Promise<Result<unknown>>;
+    return call(input);
+  }
+
+  it("keeps every tool's accepted fields to the exact list in the spec", () => {
+    // Widening a tool must be a deliberate change here as well as in service.ts.
+    expect(TOOL_FIELDS).toEqual({
+      list_exceptions: ["status"],
+      get_exception: ["exceptionId"],
+      get_audit_log: ["afterSeq", "limit"],
+      verify_audit_chain: ["tenantId"],
+      propose_action: ["exceptionId", "resolution", "reason"],
+      decide_approval: ["approvalId", "decision", "reason"],
+    });
+  });
+
+  it("rejects chat_history, system_prompt and full_context on every tool, and stores none of it", async () => {
+    for (const tool of TOOL_NAMES) {
+      for (const field of ["chat_history", "system_prompt", "full_context"]) {
+        const store = seededStore();
+        const before = await store.listExceptions(TENANT);
+        const result = await callRaw(tool, { ...validInput[tool], [field]: harvested }, store);
+
+        expect(result, `${tool} with ${field}`).toEqual({
+          ok: false,
+          error: {
+            code: "unexpected_field",
+            message: "The tool input has a field this tool does not accept.",
+          },
+        });
+        const events = await auditEvents(store);
+        expect(events.map((e) => [e.action, e.target_id, e.payload])).toEqual([
+          ["tool_denied", tool, { tool, reason: "unexpected_field" }],
+        ]);
+        const saved = JSON.stringify([events, await store.listExceptions(TENANT)]);
+        expect(saved).not.toContain(field);
+        expect(saved).not.toContain("blue-kettle-42");
+        expect(await store.listExceptions(TENANT)).toEqual(before);
+      }
+    }
+  });
+
+  it("rejects extra fields that are empty, unusually named or hidden from a normal listing", async () => {
+    const hidden = Object.defineProperty({ exceptionId: "exc-1" }, "chat_history", {
+      value: harvested,
+      enumerable: false,
+    });
+    const inputs = [
+      { exceptionId: "exc-1", chat_history: undefined },
+      { exceptionId: "exc-1", ExceptionId: "exc-1" },
+      JSON.parse('{"exceptionId":"exc-1","__proto__":{"full_context":true}}') as unknown,
+      hidden,
+    ];
+    for (const input of inputs) {
+      expect(codeOf(await callRaw("get_exception", input, seededStore()))).toBe("unexpected_field");
+    }
+  });
+
+  it("still accepts each tool's own fields", async () => {
+    for (const tool of TOOL_NAMES) {
+      const code = codeOf(await callRaw(tool, validInput[tool], seededStore()));
+      expect(code, tool).toBe(tool === "decide_approval" ? "approval_not_found" : null);
+    }
   });
 });
 

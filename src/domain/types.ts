@@ -116,6 +116,7 @@ export const ERROR_MESSAGES = {
   insufficient_scope: "Your token does not have the scopes this tool needs.",
   tenant_mismatch: "You can only access your own tenant.",
   invalid_input: "The tool input is missing a field or has an invalid value.",
+  unexpected_field: "The tool input has a field this tool does not accept.",
   exception_not_found: "No exception with that ID exists in your tenant.",
   approval_not_found: "No approval with that ID exists in your tenant.",
   exception_not_open: "An action can only be proposed for an open exception.",

@@ -27,6 +27,19 @@ export const MAX_REASON_LENGTH = 500;
 export const DEFAULT_LOG_LIMIT = 50;
 export const MAX_LOG_LIMIT = 200;
 
+/**
+ * Every field each tool accepts. Anything else is refused, not ignored, so a call that
+ * carries extra context, such as a chat history, fails and leaves a record.
+ */
+export const TOOL_FIELDS: Readonly<Record<ToolName, readonly string[]>> = {
+  list_exceptions: ["status"],
+  get_exception: ["exceptionId"],
+  get_audit_log: ["afterSeq", "limit"],
+  verify_audit_chain: ["tenantId"],
+  propose_action: ["exceptionId", "resolution", "reason"],
+  decide_approval: ["approvalId", "decision", "reason"],
+};
+
 export interface Tools {
   list_exceptions(input?: { status?: ExceptionStatus }): Promise<Result<Exception[]>>;
   /** Includes the pending approval, which is how an approver finds the approval ID. */
@@ -86,6 +99,15 @@ function readField(input: unknown, key: string): unknown {
     : undefined;
 }
 
+/** Finds problems with the input as a whole. Each tool then checks its own values. */
+function checkShape(tool: ToolName, input: unknown): ErrorCode | null {
+  if (input === undefined) return null;
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return "invalid_input";
+  const known = TOOL_FIELDS[tool];
+  const hasUnknown = Reflect.ownKeys(input).some((key) => !known.some((field) => field === key));
+  return hasUnknown ? "unexpected_field" : null;
+}
+
 function isText(value: unknown, maxLength: number): value is string {
   return typeof value === "string" && value.trim() !== "" && value.length <= maxLength;
 }
@@ -108,6 +130,7 @@ export function createTools(identity: Identity, store: Store, options: ToolOptio
 
   async function run<T>(
     tool: ToolName,
+    input: unknown,
     makePlan: (caller: Identity, timestamp: string) => Promise<Plan<T>>,
   ): Promise<Result<T>> {
     // Without a verified identity there is no tenant whose chain could record this.
@@ -118,7 +141,8 @@ export function createTools(identity: Identity, store: Store, options: ToolOptio
       const head = await store.getAuditHead(caller.tenantId);
       const timestamp = now().toISOString();
       const access = authorize(caller, tool);
-      const plan = access.allowed ? await makePlan(caller, timestamp) : deny(access.code);
+      const refusal = access.allowed ? checkShape(tool, input) : access.code;
+      const plan = refusal ? deny(refusal) : await makePlan(caller, timestamp);
       if (plan.kind === "read") return succeed(plan.data);
 
       const bodies: NonEmptyArray<EventBody> =
@@ -153,14 +177,14 @@ export function createTools(identity: Identity, store: Store, options: ToolOptio
 
   return {
     list_exceptions: (input) =>
-      run("list_exceptions", async ({ tenantId }) => {
+      run("list_exceptions", input, async ({ tenantId }) => {
         const status = readField(input, "status");
         if (status !== undefined && !isOneOf(EXCEPTION_STATUSES, status)) return deny("invalid_input");
         return { kind: "read", data: await store.listExceptions(tenantId, status) };
       }),
 
     get_exception: (input) =>
-      run("get_exception", async ({ tenantId }) => {
+      run("get_exception", input, async ({ tenantId }) => {
         const exceptionId = readField(input, "exceptionId");
         if (!isText(exceptionId, MAX_ID_LENGTH)) return deny("invalid_input");
         const exception = await store.getException(tenantId, exceptionId);
@@ -172,7 +196,7 @@ export function createTools(identity: Identity, store: Store, options: ToolOptio
       }),
 
     get_audit_log: (input) =>
-      run("get_audit_log", async ({ tenantId }) => {
+      run("get_audit_log", input, async ({ tenantId }) => {
         const afterSeq = readField(input, "afterSeq") ?? 0;
         const limit = readField(input, "limit") ?? DEFAULT_LOG_LIMIT;
         if (
@@ -185,7 +209,7 @@ export function createTools(identity: Identity, store: Store, options: ToolOptio
       }),
 
     verify_audit_chain: (input) =>
-      run("verify_audit_chain", async ({ tenantId }) => {
+      run("verify_audit_chain", input, async ({ tenantId }) => {
         const requested = readField(input, "tenantId");
         if (!isText(requested, MAX_ID_LENGTH)) return deny("invalid_input");
         if (requested !== tenantId) return deny("tenant_mismatch");
@@ -194,7 +218,7 @@ export function createTools(identity: Identity, store: Store, options: ToolOptio
       }),
 
     propose_action: (input) =>
-      run("propose_action", async ({ tenantId, userId }, timestamp) => {
+      run("propose_action", input, async ({ tenantId, userId }, timestamp) => {
         const exceptionId = readField(input, "exceptionId");
         const resolution = readField(input, "resolution");
         const reason = readField(input, "reason");
@@ -236,7 +260,7 @@ export function createTools(identity: Identity, store: Store, options: ToolOptio
       }),
 
     decide_approval: (input) =>
-      run("decide_approval", async ({ tenantId, userId }, timestamp) => {
+      run("decide_approval", input, async ({ tenantId, userId }, timestamp) => {
         const approvalId = readField(input, "approvalId");
         const decision = readField(input, "decision");
         const reason = readField(input, "reason");

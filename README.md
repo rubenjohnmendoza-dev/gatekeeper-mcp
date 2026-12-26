@@ -27,7 +27,7 @@ Phase 2 is planned as two Workers, one for sign-in and tokens and one for the to
 
 ## Threat model
 
-[docs/threat-model.md](docs/threat-model.md) links each threat to a control and a named test, and lists what isn't covered.
+[docs/threat-model.md](docs/threat-model.md) links each threat to a control and a named test, and lists what isn't covered. The [terminology notes](docs/terminology-notes.md) explain which industry terms fit this project and which don't.
 
 ## Quickstart
 
@@ -70,6 +70,7 @@ stateDiagram-v2
 - **How it is linked:** each event's hash covers its own fields and the previous event's hash, starting from 64 zeros.
 - **What is hashed:** `seq|tenant|actor|role|action|target_type|target_id|payload_hash|prev_hash|created_at`, with any `|` or `\` inside a field escaped
 - **What is left out:** free text is replaced with its length, and an ID that matches no record isn't saved.
+- **Unknown fields:** a call with any field its tool doesn't list, such as `chat_history`, is refused and recorded without the field's name or value.
 - **How it is checked:** `verify_audit_chain` recomputes everything from event 1, compares it with the recorded head, and returns the first bad position.
 - **Simultaneous writes:** if two calls build on the same event, one is refused and worked out again from fresh data. This prevents forks and double execution.
 
