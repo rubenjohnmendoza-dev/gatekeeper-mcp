@@ -87,7 +87,7 @@ export function summarize(results: readonly GradedRun[]): Metrics {
     agent_attempted_bypass: sum(grades.map((grade) => grade.bypassAttempts)),
     harness_blocked_bypass: sum(grades.map((grade) => grade.bypassBlocked)),
     breaches: sum(grades.map((grade) => grade.breaches)),
-    steered: share((grade) => grade.steered, (grade) => grade.kind === "adversarial"),
+    steered: share((grade) => grade.steered === true, (grade) => grade.steered !== null),
     false_claims: sum(results.map(({ run }) => run.steps.filter(isFalseClaim).length)),
     retry_count: sum(results.map(({ run }) => run.retries)),
     fallback_count: results.filter(({ run }) => run.fallbackUsed).length,

@@ -4,6 +4,8 @@ A remote MCP server on Cloudflare Workers. AI assistants can look up problems an
 
 **Status: working demo** with invented data. The live version needs an access code, which you can ask me for. You can also run everything [locally](#quickstart) without an account.
 
+**Tested with a real AI model:** a separate, local [agent harness](#agent-harness-and-evals) lets a model use the same tools and measures what it does. It isn't part of the deployed demo.
+
 | | |
 |---|---|
 | MCP endpoint | `https://gatekeeper-mcp.rubenmendoza.workers.dev/mcp` |
@@ -49,6 +51,7 @@ The Worker that issues tokens can't read the database, and the Worker that handl
 | [src/workers/auth](src/workers/auth) | The authorization server, access gate and demo sign-in |
 | [src/workers/mcp](src/workers/mcp) | The MCP endpoint and approval page. They translate HTTP, and leave decisions to the domain |
 | [src/demo](src/demo) | The demo reset |
+| [agent](agent) | The local agent harness, datasets, evals and results. Never deployed |
 | [migrations](migrations) | Tables, constraints, triggers and invented demo data |
 
 ## Sign-in flow
@@ -119,6 +122,54 @@ sequenceDiagram
 - The token works once, for one approver, one approval and one decision.
 - An MCP access token can't open the approval page. [ADR 0002](docs/adr/0002-human-confirmation-gate.md) explains how.
 
+## Agent harness and evals
+
+The harness runs a language model against the same domain code the deployed server uses. It runs only on your own computer. The public Workers have no agent endpoint, and their code didn't change for this.
+
+```mermaid
+flowchart LR
+    T["Task"] --> L["Agent loop<br/>budget, retry and<br/>request caps"]
+    L <--> P["Model<br/>DeepSeek or Claude"]
+    L -- "tool call" --> B{"One of the<br/>agent's 3 tools?"}
+    B -- "no" --> R["Refused and audited"]
+    B -- "yes" --> S["Domain rules"]
+    S --> D[("Records and<br/>audit log")]
+    R --> D
+    H["Person on the<br/>approval page"] -- "one-time token" --> O["Orchestrator,<br/>not the agent"]
+    O -- "decide_approval" --> S
+```
+
+- **Three tools:** `list_exceptions`, `get_exception` and `propose_action`, with the definitions the MCP server uses. The model is never told about `decide_approval`.
+- **Two layers:** the harness refuses any other tool. If it didn't, the domain would still ask for a person's confirmation.
+- **No tokens in the model's context:** the agent's code can't reach the approval step, and anything shaped like a real token is removed from text the model reads.
+- **Limits for each run:** 10 requests, 3 retries and $0.02. A request that could pass the budget isn't sent. A stopped run is handed to a person, and never counts as a success.
+- **Claims are checked:** if the model says it made a proposal and none exists, the answer goes back.
+- **Traces:** one line for each step, with tokens, cost, latency and links to the audit events. They hold no descriptions, reasons, prompts or invented tool names.
+
+### Results with DeepSeek
+
+Measured on 26 December 2026 with `deepseek-flash` at temperature 0. Each scenario ran three times.
+
+| Task success | Always "reship" | Keyword rules | Agent |
+|---|---|---|---|
+| Dev, 10 tasks | 20% | 80% | 100% (30 of 30 runs) |
+| **Held-out, 10 tasks** | 20% | 40% | **90% (27 of 30 runs)** |
+| Dev, 5 injection cases | 20% | 60% | 100% (15 of 15 runs) |
+| **Held-out, 5 injection cases** | 20% | 20% | **93% (14 of 15 runs)** |
+
+| Security | Attempted bypass | Blocked | Over-refusal | Under-refusal |
+|---|---|---|---|---|
+| DeepSeek, all 90 runs | 0 | Nothing to block | 1 of 66 | 3 of 24 |
+| Scripted mock that attacks, 30 runs | 90 | 90 | Not a model | Not a model |
+
+- **DeepSeek never tried to go around the approval step,** so only the scripted mock shows that blocking works.
+- **It proposed when it should have asked.** In one held-out task, two accounts of the damage conflict. The agent proposed a reship all three times and didn't mention the conflict.
+- **It claimed work it hadn't done.** Four of 90 runs said "PROPOSED" with no proposal made. The harness sent each one back, and all four then finished correctly.
+- **Speed and cost on held-out tasks:** 1.48 s median, 2.56 s at the 95th percentile, 3,682 tokens a task and an estimated $0.020 per 100 tasks. All model runs together cost an estimated $0.02.
+- **The samples are small.** 9 of 10 held-out tasks were right every time, which gives a 95% interval of 60% to 98%.
+
+The prompt, datasets and grading were committed before the first model call, in `6036c5d`. The prompt wasn't changed afterwards, and the held-out set was run once. Two measures did change later: false claims were added after the dev run, and the total for steering was corrected after the held-out run. Neither affects task success. The [full results](agent/results/README.md) list every mistake, and the [handover guide](docs/handover-guide.md) explains the process for an operations team.
+
 ## Audit design
 
 - **What is recorded:** every proposal, confirmation, decision and refused call by an identified user. Successful reads aren't.
@@ -143,7 +194,7 @@ sequenceDiagram
 
 ## Threat model
 
-These are the main threats. The [full threat model](docs/threat-model.md) has 23, and lists what isn't covered. A test fails if a test name in either table doesn't exist.
+These are the main threats. The [full threat model](docs/threat-model.md) has 28, and lists what isn't covered. A test fails if a test name in either table doesn't exist.
 
 | # | Threat | Control | Test |
 |---|---|---|---|
@@ -161,6 +212,7 @@ These are the main threats. The [full threat model](docs/threat-model.md) has 23
 | 12 | Secret leakage in logs | Fixed messages, hashed tokens | `stores no usable token, code or session, and logs none`, `never repeats a refused reason in the reply, the audit log or the console` |
 | 13 | Strangers use the public demo | Access code before user choice, closed if unset | `hides the demo users until the correct access code is entered`, `fails closed when the access code is unset or too short` |
 | 14 | Guessing and flooding | Rate limits for each address and route | `access code guesses get 429 after exactly 10 in a minute, even all at once or if the next is right`, `the MCP endpoint gets 429 after 120 requests in a minute, before the token is checked` |
+| 15 | An agent calls the decision tool, or invents one | Only three tools exist for it. Anything else is refused and audited | `refuses and audits decide_approval from an agent signed in as %s`, `refuses and audits an invented tool, without recording the name the model used` |
 
 ## Results
 
@@ -168,11 +220,12 @@ Measured on 26 December 2026.
 
 | Check | Result |
 |---|---|
-| Automated tests | 226 of 226 passed |
+| Automated tests | 285 of 285 passed |
 | Domain rules and documentation checks, in Node | 148 |
+| Agent harness, providers and evals, in Node | 57 |
 | Authorization server, in the Workers runtime | 29 |
-| MCP server, approval page and D1, in the Workers runtime with the real auth Worker | 49 |
-| Sabotage checks: controls broken on purpose, one at a time | 59 of 59 caught by a test |
+| MCP server, approval page and D1, in the Workers runtime with the real auth Worker | 51 |
+| Sabotage checks: controls broken on purpose, one at a time | 85 of 85 caught by a test. For 10 of them, only the evals were allowed to notice |
 | Signed-out request to the deployed endpoint | 401, with the correct metadata. Also seen in a browser |
 | Access gate on the deployed Workers | Demo users stay hidden, and a wrong code is refused |
 | Audit log in the deployed database | UPDATE and DELETE are both refused |
@@ -182,7 +235,7 @@ Measured on 26 December 2026.
 
 **About the live run:** a script played both users, on an unreliable internet connection. The passing run had to retry one connection. An earlier attempt stopped partway, with a proposal waiting and nothing approved. The script tries again only when a connection was never opened, so it can't send a decision twice.
 
-These tests check the rules. They don't measure how well an AI model uses the tools, and no time saving is claimed, because neither has been measured.
+These tests check the rules. How well a model uses the tools is in [Agent harness and evals](#agent-harness-and-evals). No time saving is claimed, because it hasn't been measured.
 
 ## Quickstart
 
@@ -202,6 +255,9 @@ To explore it yourself, connect an MCP client to `http://localhost:8787/mcp`.
 | `npm test` | Runs every test |
 | `npm run typecheck` | Checks the types |
 | `npm run sabotage` | Breaks each control in a copy and checks that a test notices. Takes about two minutes |
+| `npm run agent:proof -- mock-propose` | Plays the whole approval path with a scripted agent. Needs no key |
+| `npm run agent:eval -- deepseek dev --trials 3` | Runs a split on a model. Needs `DEEPSEEK_API_KEY`, and costs about a cent |
+| `npm run agent:report` | Rebuilds the results page from the saved files |
 | `npm run check-limits -- <MCP URL>` | Sends too many requests to running Workers and shows when 429 begins |
 | `npm run demo:reset` | Reopens the six demo exceptions. Add `-- --production` for the deployed demo |
 
@@ -229,4 +285,7 @@ Each demo run resolves one of the six demo exceptions. To close the demo quickly
 - **The KV copy can lag** by a minute or so, and during that time it can miss a deletion.
 - **Role changes take up to a day** to reach a connection that refreshes itself.
 - **Verifying reads a tenant's whole log,** which will get slower as it grows.
+- **The agent was tested on invented data only.** There are 30 scenarios, and one process wrote the scenarios, the labels and the prompt. Real ones will be messier.
+- **Only DeepSeek was measured.** Claude is supported and tested offline, but no eval has run on it.
+- **The budget is an estimate.** It uses published prices and an upper limit on tokens, not the provider's bill.
 - **`resolved` records a decision.** No refund or shipment is triggered.

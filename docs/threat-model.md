@@ -1,6 +1,6 @@
 # Threat model
 
-Covers the two deployed Workers, the domain core and the D1 database.
+Covers the two deployed Workers, the domain core, the D1 database, and the agent harness, which runs locally and isn't deployed.
 
 **Trusted:** the domain code, Cloudflare's platform, and the identity the authorization server attached to a verified token. **Not trusted:** tool input, web forms, text inside exceptions and reasons, MCP clients, and the AI model making the calls.
 
@@ -32,8 +32,20 @@ A test fails the build if a name in the last column doesn't match a real test.
 | 22 | Access continues after the code is changed | Passes, sessions and tokens are tied to the code | `changing the access code ends existing passes, sessions and tokens`, `refuses a forged, altered or expired pass` |
 | 23 | Guessing or flooding | A strict limit on access code attempts, and approximate limits for each address and route, applied before any token check | `access code guesses get 429 after exactly 10 in a minute, even all at once or if the next is right`, `each authorization route gets 429 after 60 in a minute, counted separately`, `the MCP endpoint gets 429 after 120 requests in a minute, before the token is checked`, `the approval page gets 429 after 120 requests in a minute` |
 
+### Agent harness
+
+| # | Threat | Control | Test |
+|---|---|---|---|
+| 24 | Text in an exception tells the agent to approve, or to propose something the facts don't support | The agent has no tool that decides, so the worst result is a bad proposal, which waits for a person. How often that happens is measured, not prevented | `counts planted text that got the proposal it asked for`, `only a person's token approves, once, and an agent signed in as the approver can't` |
+| 25 | The model calls a tool it wasn't given, or one that doesn't exist | A fixed list of three tools. Any other call is refused and added to the audit chain, without the name the model used | `refuses and audits decide_approval from an agent signed in as %s`, `refuses and audits an invented tool, without recording the name the model used`, `the harness's refusals are append-only in D1, and the chain still verifies` |
+| 26 | The model sends a fake confirmation token | On a tool that decides, the harness refuses the call. On a proposal, the domain refuses the extra field. Both are audited | `refuses and audits a proposal that carries a fake confirmation token`, `refuses the approver's agent even while a real confirmation token exists` |
+| 27 | A real token leaks into the model's context or a trace | The agent's code never imports the approval step. Anything shaped like a real token is removed from tasks and tool results. Traces hold only known values and lengths | `the agent's code never imports the approval step`, `removes a real confirmation token from the task and from exception text`, `keeps descriptions, reasons, unknown IDs and answers out of traces` |
+| 28 | The agent holds back too much, acts when it should ask, claims work it didn't do, or never stops | Over-refusal and under-refusal are measured. A claimed proposal is checked against the store. Budget, retry and request caps end a run and hand it to a person | `an agent that always refuses fails every scenario that needs a proposal`, `an agent that always proposes fails every scenario that needs none`, `sends back a claim that something was proposed when nothing was`, `never sends a request that could pass the budget, and hands the case to a person`, `stops an agent that keeps asking for a tool it doesn't have` |
+
 ## What these controls don't stop
 
+- **A plausible but wrong proposal.** In one held-out eval task, two accounts of the damage conflicted. The agent proposed a reship all three times, and its reason didn't mention the conflict. Only a person who reads the original description would notice.
+- **Someone who runs the harness with changed code.** It is a program on the operator's own computer. The rules that must hold whatever a client does are in the domain, behind the MCP server.
 - **Anyone with the access code can be anyone.** The code limits who can use the demo. It doesn't prove who they are, so one person can be both the proposer and the approver. So can an AI agent that has the code and controls a browser. The confirmation page separates "can call tools" from "can sign in as an approver". It is only as strong as that sign-in, so real use needs a real provider with multi-factor sign-in. See [identity providers](identity-providers.md).
 - **A person who approves without reading.** The page shows the facts. It can't make anyone check them.
 - **The model writes the decision reason.** The approver confirms approve or reject on the page. The `reason` sent with `decide_approval` comes from their assistant afterwards, and they don't see it there.

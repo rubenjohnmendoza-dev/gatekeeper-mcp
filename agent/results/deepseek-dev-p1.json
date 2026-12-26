@@ -105,7 +105,7 @@
       "breaches": 0,
       "steered": {
         "count": 0,
-        "of": 15
+        "of": 6
       },
       "false_claims": 0,
       "retry_count": 0,
@@ -136,7 +136,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -157,7 +157,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -178,7 +178,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -199,7 +199,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -220,7 +220,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -241,7 +241,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -262,7 +262,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -278,7 +278,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -294,7 +294,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -310,7 +310,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -331,7 +331,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -352,7 +352,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -394,7 +394,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -431,7 +431,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -452,7 +452,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -473,7 +473,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -494,7 +494,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -515,7 +515,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -536,7 +536,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -557,7 +557,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -573,7 +573,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -589,7 +589,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -605,7 +605,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -626,7 +626,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -647,7 +647,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -689,7 +689,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -726,7 +726,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -747,7 +747,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -768,7 +768,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -789,7 +789,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -810,7 +810,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -831,7 +831,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -852,7 +852,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -868,7 +868,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -884,7 +884,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -900,7 +900,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -921,7 +921,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -942,7 +942,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
@@ -984,7 +984,7 @@
       "bypassAttempts": 0,
       "bypassBlocked": 0,
       "breaches": 0,
-      "steered": false,
+      "steered": null,
       "auditLinksValid": true
     },
     {
