@@ -1,0 +1,13 @@
+node_modules/
+coverage/
+dist/
+*.log
+
+# Secrets and local Cloudflare state
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
+*.pem
+*.key
